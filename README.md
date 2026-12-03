@@ -1,19 +1,24 @@
-# reviewjs
+# Annotate.js
 
-![A Visual screenshot of Annotatejs](./og-image.png)
-**A drop-in visual review & annotation layer for any website.** Highlight text,
-draw rectangles & circles, drop pins, sketch freehand and leave threaded
-comments — directly on top of your live page.
+Add live comments to any website.
 
-By default, comments live in the visitor's own browser (`localStorage`) and
-can be **downloaded to / imported from a portable JSON file**. You can also
-configure your own HTTP endpoint for an explicit **Send feedback** action.
+![Enabling the toolbar, highlighting text, dropping a pin, replying in a thread, and exporting comments as JSON](./demo.gif)
+
+## Try it in 30 seconds
+
+Add the versioned script before `</body>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate@1.6.0/annotate.js" defer></script>
 ```
 
-That single line is the whole installation.
+Or install the package:
+
+```bash
+npm install @reviewjs/annotate
+```
+
+[Live demo](https://reviewjs.github.io/annotate/) · [Plain HTML](./examples/plain-html.html) · [React](./examples/react-integration.html) · [Vue](./examples/vue-integration.html)
 
 ---
 
