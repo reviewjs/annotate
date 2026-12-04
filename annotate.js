@@ -2525,7 +2525,7 @@
       return;
     var t = state.tool;
     if (t === "pin") {
-      var anchorEl = pickAnchor(e.target);
+      var anchorEl = preciseAnchor(e.target, e.pageX, e.pageY, 0, 0) || pickAnchor(e.target);
       var box = docBox(anchorEl);
       var fx = (e.pageX - box.x) / box.w, fy = (e.pageY - box.y) / box.h;
       openComposer(e.clientX + 6, e.clientY + 6, {
@@ -2540,7 +2540,7 @@
       ensureOverlay();
       var anchor = pickAnchor(e.target);
       drawing = {
-        tool: t, anchorEl: anchor, box: docBox(anchor),
+        tool: t, anchorEl: anchor, startTarget: e.target, box: docBox(anchor),
         startX: e.pageX, startY: e.pageY, points: [[e.pageX, e.pageY]], node: null,
       };
       // Capture pointer so pointermove/pointerup are reliably delivered during touch drawing
@@ -2580,6 +2580,11 @@
     if (!drawing) return;
     var d = drawing; drawing = null;
     if (d.node) overlay.removeChild(d.node);
+    var xs = d.points.map(function (p) { return p[0]; }).concat([e.pageX]);
+    var ys = d.points.map(function (p) { return p[1]; }).concat([e.pageY]);
+    var bx = Math.min.apply(null, xs), by = Math.min.apply(null, ys);
+    var precise = preciseAnchor(d.startTarget, bx, by, Math.max.apply(null, xs) - bx, Math.max.apply(null, ys) - by);
+    if (precise) { d.anchorEl = precise; d.box = docBox(precise); }
     var box = d.box, geom;
     function clearSel() { try { window.getSelection && window.getSelection().removeAllRanges(); } catch (ex) {} }
     if (d.tool === "pen") {
@@ -2617,6 +2622,26 @@
       n = n.parentElement;
     }
     return document.body;
+  }
+  // pickAnchor() returns a large container (a section, a wrapper), so the
+  // stored selector says little about what the reviewer pointed at. When a
+  // gesture ends, look for the smallest meaningful element (a heading, an image,
+  // a paragraph, a link, a form control, or anything with an id) that contains
+  // the whole mark, starting from the element under the press. Geometry stays
+  // relative to the chosen anchor, so the record format does not change. If
+  // nothing fits, the container from pickAnchor() is kept.
+  var PRECISE_TAGS = /^(H1|H2|H3|H4|H5|H6|P|IMG|PICTURE|FIGURE|VIDEO|SVG|A|BUTTON|LI|BLOCKQUOTE|LABEL|INPUT|SELECT|TEXTAREA|TABLE|FORM|DL)$/i;
+  function preciseAnchor(target, bx, by, bw, bh) {
+    var tol = 4, n = target && target.nodeType === 1 ? target : target && target.parentElement;
+    while (n && n !== document.body) {
+      if (!isOurs(n) && (PRECISE_TAGS.test(n.nodeName) || n.id)) {
+        var r = docBox(n);
+        if (r.w >= 16 && r.h >= 12 && r.x - tol <= bx && r.y - tol <= by &&
+            r.x + r.w + tol >= bx + bw && r.y + r.h + tol >= by + bh) return n;
+      }
+      n = n.parentElement;
+    }
+    return null;
   }
   function clamp01(v) { return Math.max(0, Math.min(1, v)); }
 
