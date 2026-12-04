@@ -1,13 +1,13 @@
 # annotate wire protocol v1
 
 Defined 2026-10-07. This is the contract between annotate.js's remote
-store (ANN-003) and any backend: the reviewjs self-host stack, the hosted
-service at `app.reviewjs.com`, or `examples/annotate-server.cjs`. The
+store (ANN-003) and a backend you run. The reference implementation is
+`examples/annotate-server.cjs`. The
 conformance suite in `scripts/tests/annotate-server.test.cjs` (ANN-008) is
 the executable form of this document; a backend "supports annotate" when it
 passes that suite.
 
-Base URL: the value of `data-api` (for example `https://api.reviewjs.com`
+Base URL: the value of `data-api` (for example `https://reviews.example.com`
 or `http://localhost:8787`). All paths below are under `{api}/v1/annotate`.
 
 ## Record schema v2
@@ -72,7 +72,7 @@ Rules:
 - Unknown keys are dropped by both sides, never stored.
 - Numbers must be finite. Coordinates are fractions of the anchor box; the
   server stores them untouched.
-- `page` and `url` are opaque to the server. The dashboard groups by `page`.
+- `page` and `url` are opaque to the server. An author client groups by `page`.
 - `id` matches `^[A-Za-z0-9_-]{1,128}$`. Reply ids follow the same rule.
 - A v1 record (no `schema`, no `status`) is upgraded on read: `status` is
   `"resolved"` when `resolved` is true, else `"open"`; every other new field
@@ -82,7 +82,7 @@ Rules:
 
 A comment is visible only to the reviewer who created it and to the
 review's **authors** (the people who invited reviewers; `reviewer.role ==
-"author"` in the session response, or the dashboard). Reviewers never see
+"author"` in the session response). Reviewers never see
 each other's comments, on any route:
 
 - `GET …/comments` lists only the caller's own comments, unless the caller
@@ -218,7 +218,7 @@ Response: 200 { "comments": AnnotateComment[] }   with ETag: "<etag>"
 
 Returns the shared comments for that page that the caller may see
 (§Visibility), replies embedded, ordered by
-`createdAt`. Without `page`, returns the whole review (dashboard use; may
+`createdAt`. Without `page`, returns the whole review (author-client use; may
 be paginated with `?cursor=` later, clients must tolerate `nextCursor`).
 Tombstones are excluded; `&include=deleted` adds them with `deletedAt` set.
 The ETag covers exactly the returned list.
@@ -334,11 +334,10 @@ replays it for a repeat key. Clients treat a replayed `200` and a first
   proofs), a deliberate trade recorded in the reviewjs backlog (TBD-140).
 - The server-side `Origin` check on every write is the origin gate. It is
   stronger than a one-time proof because it is re-checked per request.
-- Invite links are per reviewer and revocable from the dashboard. Author
-  accounts normally use the dashboard session; an author invite (session
-  `role: "author"`) lets an author address comments in-page. A leaked
-  author token exposes every comment in that one review, so author invites
-  should be short-lived.
+- Invite links are per reviewer and revocable by the review's authors.
+  An author invite (session `role: "author"`) lets an author address
+  comments in-page. A leaked author token exposes every comment in that
+  one review, so author invites should be short-lived.
 - Bodies are capped at 256 KB; a `pen` record with 10,000 points is about
   200 KB, so the cap is deliberate.
 

@@ -175,9 +175,9 @@ that did not persist. Stage record/history changes and publish them to the cache
 only after durable save succeeds.
 
 This repository can deliver a working remote server and client integration.
-The separately deployed Reviewjs API/dashboard must implement the new action
-contract before enabling its capability. No production deployment or changes
-to the adjacent `reviewjs` repository are included in this initial scope.
+A backend outside this repository has to implement the new action contract
+itself before that capability is available there. No production deployment or
+changes to the adjacent `reviewjs` repository are included in this initial scope.
 
 ## Verification and completion criteria
 

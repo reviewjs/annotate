@@ -141,25 +141,27 @@ TypeScript declarations are included in the package.
 
 ---
 
-### Hosted reviews (`data-api`)
+### Your own backend (`data-api`)
 
-With a reviewjs backend, comments sync to a review instead of staying in the
-browser. The author's dashboard hands out this tag and the invite links:
+Point the script at a server you run, and comments sync to a review on that
+server instead of staying only in the browser. A dependency-free reference
+server is [`examples/annotate-server.cjs`](./examples/annotate-server.cjs).
+You configure the review and issue the invite links yourself.
 
 ```html
-<script src="https://app.reviewjs.com/annotate.js"
-        data-api="https://app.reviewjs.com"
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"
+        data-api="https://reviews.example.com"
         data-review-id="rvw_…" defer></script>
 ```
 
 | Attribute | Meaning |
 |---|---|
-| `data-api` | The backend origin. Without it the page stays local-only, exactly as above. |
-| `data-review-id` | The review this page belongs to. |
+| `data-api` | Base URL of your backend. Without it the page stays local-only, exactly as above. |
+| `data-review-id` | The review on your server this page belongs to. |
 | `data-credentials` | `omit` (default), `same-origin` or `include`. Whether backend and `data-post-url` requests carry cookies. Use `same-origin` when the backend shares the page's origin behind a cookie sign-in (an identity-aware proxy, for example). A cross-origin backend needs CORS with `Access-Control-Allow-Credentials` for `include`. |
 | `data-page-watch` | `false` turns off the page-change check. On by default with a backend. |
 
-Reviewers arrive through a personal link, `https://your-site/page?an_invite=…`.
+Reviewers arrive through a personal link you give them, `https://your-site/page?an_invite=…`.
 The token is stored for that review in the reviewer's browser and removed from
 the address bar, then exchanged for a 24-hour session on every load. Only the
 site addresses registered on the review may use it.
@@ -185,7 +187,7 @@ site addresses registered on the review may use it.
 
 #### Your own sign-in (`auth`)
 
-When the backend sits behind your site's own sign-in, skip invite links and
+When your backend sits behind your site's own sign-in, skip invite links and
 hand Annotate the session yourself (programmatic config only):
 
 ```js
