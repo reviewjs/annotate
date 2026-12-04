@@ -2297,15 +2297,19 @@ const createController = function (host) {
     if (composer) return;
     composer = el("div", { id: "__an_compose" });
     ensureHost().appendChild(composer);
-    listen(document, "pointerdown", function (e) {
-      if (performance.now() - composerShownAt < 120) return;
-      // The name dialog opens over a draft whose Comment asked for a name;
-      // using the dialog must not cancel that draft.
-      var nameWrap = document.getElementById("__an_namewrap");
-      if (nameWrap && nameWrap.contains(e.target)) return;
-      if (composer.classList.contains("an-show") && !composer.contains(e.target))
-        cancelDraft();
-    });
+    listen(document, "pointerdown", dismissComposerOutside);
+  }
+  // A pointerdown outside the open composer discards its draft. onDown calls it
+  // directly when a tool keeps the gesture from the page (see ownGesture).
+  function dismissComposerOutside(e) {
+    if (!composer) return;
+    if (performance.now() - composerShownAt < 120) return;
+    // The name dialog opens over a draft whose Comment asked for a name;
+    // using the dialog must not cancel that draft.
+    var nameWrap = document.getElementById("__an_namewrap");
+    if (nameWrap && nameWrap.contains(e.target)) return;
+    if (composer.classList.contains("an-show") && !composer.contains(e.target))
+      cancelDraft();
   }
   function openComposer(x, y, draft) {
     ensureComposer();
@@ -2449,11 +2453,9 @@ const createController = function (host) {
   // ==========================================================================
   // TOOL INTERACTIONS (pointer events — mouse, touch, stylus)
   // ==========================================================================
-  var justCancelledDraw = false;
   listen(document, "pointerup", function (e) {
     if (!state.enabled) return;
     if (drawing) return;
-    if (justCancelledDraw) { justCancelledDraw = false; return; }
     if (state.tool === "pin") return;
     if (composer && composer.classList.contains("an-show")) return;
     if (composer && composer.contains(e.target)) return;
@@ -2473,6 +2475,15 @@ const createController = function (host) {
   });
 
   var drawing = null;
+  // While a tool is drawing, the gesture belongs to annotate: the page's own
+  // pointer handlers (sliders, carousels, drag-to-scroll) must not see it.
+  // onDown runs in the capture phase on document, so stopping propagation there
+  // also hides the event from annotate's bubble-phase document listeners; the
+  // housekeeping they would have done is run here instead.
+  function ownGesture(e) {
+    e.stopPropagation();
+    if (e.type === "pointerdown") dismissComposerOutside(e);
+  }
   function onDown(e) {
     if (!state.enabled) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
@@ -2482,6 +2493,7 @@ const createController = function (host) {
       return;
     var t = state.tool;
     if (t === "pin") {
+      e.preventDefault();
       var anchorEl = pickAnchor(e.target);
       var box = docBox(anchorEl);
       var fx = (e.pageX - box.x) / box.w, fy = (e.pageY - box.y) / box.h;
@@ -2490,6 +2502,7 @@ const createController = function (host) {
         geom: { kind: "pin", selector: cssPath(anchorEl), x: clamp01(fx), y: clamp01(fy),
           vw: window.innerWidth, vh: window.innerHeight },
       });
+      ownGesture(e);
       return;
     }
     if (t === "rect" || t === "circle" || t === "pen") {
@@ -2503,11 +2516,13 @@ const createController = function (host) {
       // Capture pointer so pointermove/pointerup are reliably delivered during touch drawing
       if (e.pointerId != null && overlay && overlay.setPointerCapture)
         try { overlay.setPointerCapture(e.pointerId); } catch (ex) {}
+      ownGesture(e);
     }
   }
   function onMove(e) {
     if (!drawing) return;
     e.preventDefault();
+    ownGesture(e);
     var d = drawing;
     if (d.node) overlay.removeChild(d.node);
     if (d.tool === "rect") {
@@ -2535,6 +2550,7 @@ const createController = function (host) {
   }
   function onUp(e) {
     if (!drawing) return;
+    ownGesture(e);
     var d = drawing; drawing = null;
     if (d.node) overlay.removeChild(d.node);
     var box = d.box, geom;
@@ -2543,7 +2559,7 @@ const createController = function (host) {
       addPenPoint(d, e.pageX, e.pageY);
       var dx = e.pageX - d.startX, dy = e.pageY - d.startY;
       if (d.points.length < 2 || Math.sqrt(dx * dx + dy * dy) < 6) {
-        clearSel(); justCancelledDraw = true; return setTool("cursor");
+        clearSel(); return setTool("cursor");
       }
       geom = { kind: "pen", selector: cssPath(d.anchorEl),
         points: d.points.map(function (p) { return [(p[0] - box.x) / box.w, (p[1] - box.y) / box.h]; }),
@@ -2551,7 +2567,7 @@ const createController = function (host) {
     } else {
       var x0 = Math.min(d.startX, e.pageX), y0 = Math.min(d.startY, e.pageY);
       var w = Math.abs(e.pageX - d.startX), h = Math.abs(e.pageY - d.startY);
-      if (w < 6 && h < 6) { clearSel(); justCancelledDraw = true; return setTool("cursor"); }
+      if (w < 6 && h < 6) { clearSel(); return setTool("cursor"); }
       geom = { kind: d.tool === "circle" ? "circle" : "rect", selector: cssPath(d.anchorEl),
         x: (x0 - box.x) / box.w, y: (y0 - box.y) / box.h, w: w / box.w, h: h / box.h,
         vw: window.innerWidth, vh: window.innerHeight };
