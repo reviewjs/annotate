@@ -2297,15 +2297,19 @@ const createController = function (host) {
     if (composer) return;
     composer = el("div", { id: "__an_compose" });
     ensureHost().appendChild(composer);
-    listen(document, "pointerdown", function (e) {
-      if (performance.now() - composerShownAt < 120) return;
-      // The name dialog opens over a draft whose Comment asked for a name;
-      // using the dialog must not cancel that draft.
-      var nameWrap = document.getElementById("__an_namewrap");
-      if (nameWrap && nameWrap.contains(e.target)) return;
-      if (composer.classList.contains("an-show") && !composer.contains(e.target))
-        cancelDraft();
-    });
+    listen(document, "pointerdown", dismissComposerOutside);
+  }
+  // A pointerdown outside the open composer discards its draft. onDown calls it
+  // directly when a tool keeps the gesture from the page (see ownGesture).
+  function dismissComposerOutside(e, keepTool) {
+    if (!composer) return;
+    if (performance.now() - composerShownAt < 120) return;
+    // The name dialog opens over a draft whose Comment asked for a name;
+    // using the dialog must not cancel that draft.
+    var nameWrap = document.getElementById("__an_namewrap");
+    if (nameWrap && nameWrap.contains(e.target)) return;
+    if (composer.classList.contains("an-show") && !composer.contains(e.target))
+      cancelDraft(keepTool);
   }
   function openComposer(x, y, draft) {
     ensureComposer();
@@ -2424,12 +2428,18 @@ const createController = function (host) {
     delete highlightRanges.__temp;
     tempMarks = [];
   }
-  function cancelDraft() {
+  function clearDrawing() {
+    if (!drawing) return;
+    if (drawing.node && drawing.node.parentNode) drawing.node.parentNode.removeChild(drawing.node);
+    drawing = null;
+  }
+  function cancelDraft(keepTool) {
+    clearDrawing();
     pendingDraft = null;
     clearTemp();
     swallowClick = false;
     if (composer) composer.classList.remove("an-show");
-    setTool("cursor");
+    if (!keepTool) setTool("cursor");
   }
   function commitDraft(draft) {
     if (destroyed || pendingDraft !== draft) return;
@@ -2450,11 +2460,9 @@ const createController = function (host) {
   // ==========================================================================
   // TOOL INTERACTIONS (pointer events — mouse, touch, stylus)
   // ==========================================================================
-  var justCancelledDraw = false;
   listen(document, "pointerup", function (e) {
     if (!state.enabled) return;
     if (drawing) return;
-    if (justCancelledDraw) { justCancelledDraw = false; return; }
     if (state.tool === "pin") return;
     if (composer && composer.classList.contains("an-show")) return;
     if (composer && composer.contains(e.target)) return;
@@ -2474,6 +2482,19 @@ const createController = function (host) {
   });
 
   var drawing = null;
+  // While a tool is drawing, the gesture belongs to annotate: the page's own
+  // pointer handlers (sliders, carousels, drag-to-scroll) must not see it.
+  // onDown runs in the capture phase on document, so stopping propagation there
+  // also hides the event from annotate's bubble-phase document listeners; the
+  // housekeeping they would have done is run here instead.
+  function ownGesture(e) {
+    e.stopPropagation();
+    if (e.type === "pointerdown") {
+      var pop = document.getElementById("__an_colorpop");
+      if (pop) pop.classList.remove("an-show");
+      dismissComposerOutside(e, true);
+    }
+  }
   // A pin or a shape is placed with a press; the click the browser fires after
   // it must not follow a link or run a page button underneath. Set when a tool
   // takes the press, used up by the next click. Keyboard clicks (detail 0, or
@@ -2494,13 +2515,16 @@ const createController = function (host) {
   function onDown(e) {
     swallowClick = false;
     if (!state.enabled) return;
+    if (e.isPrimary === false) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    // The name dialog too: a click there must not start a new pin or shape
-    // over the draft that is waiting for the name.
-    if (e.target.closest && (e.target.closest("#__an_bar") || e.target.closest("#__an_panel") || e.target.closest("#__an_compose") || e.target.closest("#__an_toasts") || e.target.closest("#__an_namewrap")))
+    // Skip annotate's own controls/dialogs so clicking them never starts a pin
+    // or shape underneath.
+    if (e.target.closest && e.target.closest("#__an_bar,#__an_panel,#__an_compose,#__an_toasts,#__an_namewrap,#__an_sharewrap,#__an_help,#__an_unsaved,#__an_plus"))
       return;
     var t = state.tool;
     if (t === "pin") {
+      e.preventDefault();
+      ownGesture(e);
       swallowClick = true;
       var anchorEl = pickAnchor(e.target);
       var box = docBox(anchorEl);
@@ -2514,11 +2538,12 @@ const createController = function (host) {
     }
     if (t === "rect" || t === "circle" || t === "pen") {
       e.preventDefault();
+      ownGesture(e);
       swallowClick = true;
       ensureOverlay();
       var anchor = pickAnchor(e.target);
       drawing = {
-        tool: t, anchorEl: anchor, box: docBox(anchor),
+        tool: t, anchorEl: anchor, box: docBox(anchor), pointerId: e.pointerId,
         startX: e.pageX, startY: e.pageY, points: [[e.pageX, e.pageY]], node: null,
       };
       // Capture pointer so pointermove/pointerup are reliably delivered during touch drawing
@@ -2528,7 +2553,10 @@ const createController = function (host) {
   }
   function onMove(e) {
     if (!drawing) return;
+    if (!state.enabled) { clearDrawing(); return; }
+    if (drawing.pointerId != null && e.pointerId != null && e.pointerId !== drawing.pointerId) return;
     e.preventDefault();
+    ownGesture(e);
     var d = drawing;
     if (d.node) overlay.removeChild(d.node);
     if (d.tool === "rect") {
@@ -2556,6 +2584,9 @@ const createController = function (host) {
   }
   function onUp(e) {
     if (!drawing) return;
+    if (!state.enabled) { clearDrawing(); return; }
+    if (drawing.pointerId != null && e.pointerId != null && e.pointerId !== drawing.pointerId) return;
+    ownGesture(e);
     var d = drawing; drawing = null;
     if (d.node) overlay.removeChild(d.node);
     var box = d.box, geom;
@@ -2564,7 +2595,7 @@ const createController = function (host) {
       addPenPoint(d, e.pageX, e.pageY);
       var dx = e.pageX - d.startX, dy = e.pageY - d.startY;
       if (d.points.length < 2 || Math.sqrt(dx * dx + dy * dy) < 6) {
-        clearSel(); justCancelledDraw = true; return setTool("cursor");
+        clearSel(); return setTool("cursor");
       }
       geom = { kind: "pen", selector: cssPath(d.anchorEl),
         points: d.points.map(function (p) { return [(p[0] - box.x) / box.w, (p[1] - box.y) / box.h]; }),
@@ -2572,12 +2603,18 @@ const createController = function (host) {
     } else {
       var x0 = Math.min(d.startX, e.pageX), y0 = Math.min(d.startY, e.pageY);
       var w = Math.abs(e.pageX - d.startX), h = Math.abs(e.pageY - d.startY);
-      if (w < 6 && h < 6) { clearSel(); justCancelledDraw = true; return setTool("cursor"); }
+      if (w < 6 && h < 6) { clearSel(); return setTool("cursor"); }
       geom = { kind: d.tool === "circle" ? "circle" : "rect", selector: cssPath(d.anchorEl),
         x: (x0 - box.x) / box.w, y: (y0 - box.y) / box.h, w: w / box.w, h: h / box.h,
         vw: window.innerWidth, vh: window.innerHeight };
     }
     openComposer(e.clientX + 6, e.clientY + 6, { type: d.tool === "pen" ? "pen" : "shape", color: state.color, geom: geom });
+  }
+  function onCancel(e) {
+    if (!drawing) return;
+    if (drawing.pointerId != null && e.pointerId != null && e.pointerId !== drawing.pointerId) return;
+    ownGesture(e);
+    clearDrawing();
   }
   var SEMANTIC_TAGS = /^(MAIN|ARTICLE|SECTION|ASIDE|HEADER|FOOTER|NAV)$/;
   var CONTAINER_CLASSES = /\b(container|wrap(?:per)?|content|layout|inner|page)\b/;
@@ -2601,6 +2638,7 @@ const createController = function (host) {
   listen(document, "pointerdown", onDown, true);
   listen(document, "pointermove", onMove, true);
   listen(document, "pointerup", onUp, true);
+  listen(document, "pointercancel", onCancel, true);
 
   // ==========================================================================
   // TOOLBAR + PANEL UI

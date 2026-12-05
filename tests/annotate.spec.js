@@ -2164,3 +2164,120 @@ test.describe('Click after a tool press', () => {
     expect(await page.evaluate(() => window.__pageClicks)).toBe(1);
   });
 });
+
+// ============================================================
+// TOOL GESTURES STAY OUT OF THE PAGE
+// ============================================================
+test.describe('Tool gestures and the page', () => {
+  async function countPagePointerEvents(page, selector) {
+    await page.evaluate((selector) => {
+      window.__pageEvents = [];
+      const target = document.querySelector(selector);
+      ['pointerdown', 'pointermove', 'pointerup'].forEach(type =>
+        target.addEventListener(type, () => window.__pageEvents.push(type)));
+    }, selector);
+  }
+
+  test('a drawing tool keeps its gesture from the page\'s pointer handlers', async ({ page }) => {
+    await countPagePointerEvents(page, 'header.hero');
+    const box = await page.locator('header.hero').boundingBox();
+
+    // Browsing: the page still receives its pointer events.
+    await dispatchPointerStroke(page, box.x + 50, box.y + 60, box.x + 200, box.y + 130);
+    expect(await page.evaluate(() => window.__pageEvents.length)).toBeGreaterThan(0);
+
+    for (const key of ['r', 'c', 'd']) {
+      await page.evaluate(() => { window.__pageEvents = []; });
+      await page.keyboard.press(key);
+      await dispatchPointerStroke(page, box.x + 50, box.y + 60, box.x + 200, box.y + 130);
+      await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+      expect(await page.evaluate(() => window.__pageEvents)).toEqual([]);
+      await page.locator('#__an_compose .an-ghost').click();
+    }
+  });
+
+  test('the pin tool keeps its pointerdown from the page', async ({ page }) => {
+    await countPagePointerEvents(page, 'header.hero h1');
+    await page.keyboard.press('p');
+    await page.locator('header.hero h1').click();
+    await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+    expect(await page.evaluate(() => window.__pageEvents)).not.toContain('pointerdown');
+  });
+
+  test('a cancelled tiny shape does not swallow the next text selection', async ({ page }) => {
+    await page.keyboard.press('r');
+    const box = await page.locator('header.hero').boundingBox();
+    await dispatchPointerStroke(page, box.x + 50, box.y + 60, box.x + 52, box.y + 62, 2);
+    await expect(page.locator('[data-tool="cursor"]')).toHaveClass(/an-on/);
+
+    await page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('.lead'));
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    await page.locator('.lead').dispatchEvent('pointerup');
+    await expect(page.locator('#__an_compose')).toHaveClass(/an-show/, { timeout: 2000 });
+  });
+
+  test('starting a new shape outside the open composer still discards its draft', async ({ page }) => {
+    await page.keyboard.press('r');
+    const box = await page.locator('header.hero').boundingBox();
+    await dispatchPointerStroke(page, box.x + 50, box.y + 60, box.x + 200, box.y + 130);
+    const composer = page.locator('#__an_compose');
+    await expect(composer).toHaveClass(/an-show/);
+    await page.waitForTimeout(200);
+    // Pointer goes down on the page, inside the viewport and outside the composer, and stays down.
+    const pt = await page.evaluate(() => {
+      const comp = document.getElementById('__an_compose');
+      const hero = document.querySelector('header.hero').getBoundingClientRect();
+      const candidates = [
+        [hero.left + 20, Math.max(10, hero.top + 20)],
+        [Math.min(hero.right - 20, window.innerWidth - 20), Math.max(10, hero.top + 20)],
+      ];
+      for (const [x, y] of candidates) {
+        const el = document.elementFromPoint(x, y);
+        if (el && !comp.contains(el)) return { x, y };
+      }
+      return null;
+    });
+    expect(pt).not.toBeNull();
+    await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      target.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
+      }));
+    }, pt);
+    await expect(composer).not.toHaveClass(/an-show/);
+    await expect(page.locator('body')).toHaveClass(/an-drawing/);
+  });
+
+  test('pointercancel mid-drag releases the gesture instead of swallowing later page moves', async ({ page }) => {
+    await countPagePointerEvents(page, 'header.hero');
+    const box = await page.locator('header.hero').boundingBox();
+    await page.keyboard.press('r');
+    await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      target.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch',
+        isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
+      }));
+      target.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch',
+        isPrimary: true, button: 0, buttons: 1, clientX: x + 40, clientY: y + 30,
+      }));
+      target.dispatchEvent(new PointerEvent('pointercancel', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch',
+        isPrimary: true, clientX: x + 40, clientY: y + 30,
+      }));
+      window.__pageEvents = [];
+      target.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerId: 8, pointerType: 'mouse',
+        isPrimary: true, clientX: x + 50, clientY: y + 40,
+      }));
+    }, { x: box.x + 50, y: box.y + 60 });
+    expect(await page.evaluate(() => window.__pageEvents)).toContain('pointermove');
+  });
+});
