@@ -2145,8 +2145,15 @@ test.describe('Click after a tool press', () => {
 
   test('keyboard activation of a link still works after a tool press', async ({ page }) => {
     await page.keyboard.press('p');
-    await page.locator('#t-button').click();
-    await page.keyboard.press('Escape');
+    const box = await page.locator('#t-button').boundingBox();
+    // Press without emitting a click so swallowClick stays armed, then activate
+    // a link from the keyboard (Gecko emits detail === 1 with pointerType "").
+    await page.evaluate(({ x, y }) => {
+      document.getElementById('t-button').dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
+      }));
+    }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
     await page.locator('#t-link').focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#navigated');

@@ -2427,6 +2427,7 @@ const createController = function (host) {
   function cancelDraft() {
     pendingDraft = null;
     clearTemp();
+    swallowClick = false;
     if (composer) composer.classList.remove("an-show");
     setTool("cursor");
   }
@@ -2475,11 +2476,12 @@ const createController = function (host) {
   var drawing = null;
   // A pin or a shape is placed with a press; the click the browser fires after
   // it must not follow a link or run a page button underneath. Set when a tool
-  // takes the press, used up by the next click. Keyboard clicks (detail 0) are
-  // never swallowed, and the next press starts afresh.
+  // takes the press, used up by the next click. Keyboard clicks (detail 0, or
+  // empty pointerType on Gecko for Enter on a link) are never swallowed, and
+  // the next press starts afresh.
   var swallowClick = false;
   listen(document, "click", function (e) {
-    if (!swallowClick || e.detail === 0) return;
+    if (!swallowClick || e.detail === 0 || e.pointerType === "") return;
     swallowClick = false;
     if (isOurs(e.target)) return;
     e.preventDefault();
