@@ -2105,6 +2105,67 @@ test.describe('first comment before a name is set', () => {
 });
 
 // ============================================================
+// THE CLICK AFTER A TOOL PRESS
+// ============================================================
+test.describe('Click after a tool press', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      window.__pageClicks = 0;
+      const hero = document.querySelector('header.hero');
+      const link = Object.assign(document.createElement('a'), { id: 't-link', href: '#navigated', textContent: 'Test link' });
+      const button = Object.assign(document.createElement('button'), { id: 't-button', type: 'button', textContent: 'Test button' });
+      button.addEventListener('click', () => { window.__pageClicks++; });
+      hero.append(link, ' ', button);
+    });
+  });
+
+  test('a pin dropped on a link does not follow it', async ({ page }) => {
+    await page.keyboard.press('p');
+    await page.locator('#t-link').click();
+    await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+    expect(await page.evaluate(() => location.hash)).not.toBe('#navigated');
+    // annotate's own controls still take clicks
+    await page.locator('#__an_compose .an-ghost').click();
+    await expect(page.locator('#__an_compose')).not.toHaveClass(/an-show/);
+  });
+
+  test('a pin dropped on a button does not run the page\'s handler', async ({ page }) => {
+    await page.keyboard.press('p');
+    await page.locator('#t-button').click();
+    await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+    expect(await page.evaluate(() => window.__pageClicks)).toBe(0);
+  });
+
+  test('a click with the rectangle tool on a link does not follow it', async ({ page }) => {
+    // Too small to be a shape: the tool is cancelled on release, before the click.
+    await page.keyboard.press('r');
+    await page.locator('#t-link').click();
+    expect(await page.evaluate(() => location.hash)).not.toBe('#navigated');
+  });
+
+  test('keyboard activation of a link still works after a tool press', async ({ page }) => {
+    await page.keyboard.press('p');
+    const box = await page.locator('#t-button').boundingBox();
+    // Press without emitting a click so swallowClick stays armed, then activate
+    // a link from the keyboard (Gecko emits detail === 1 with pointerType "").
+    await page.evaluate(({ x, y }) => {
+      document.getElementById('t-button').dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
+      }));
+    }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    await page.locator('#t-link').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(() => location.hash)).toBe('#navigated');
+  });
+
+  test('browsing still clicks through', async ({ page }) => {
+    await page.locator('#t-button').click();
+    expect(await page.evaluate(() => window.__pageClicks)).toBe(1);
+  });
+});
+
+// ============================================================
 // TOOL GESTURES STAY OUT OF THE PAGE
 // ============================================================
 test.describe('Tool gestures and the page', () => {
@@ -2167,14 +2228,56 @@ test.describe('Tool gestures and the page', () => {
     const composer = page.locator('#__an_compose');
     await expect(composer).toHaveClass(/an-show/);
     await page.waitForTimeout(200);
-    // Pointer goes down on the page, outside the composer, and stays down.
+    // Pointer goes down on the page, inside the viewport and outside the composer, and stays down.
+    const pt = await page.evaluate(() => {
+      const comp = document.getElementById('__an_compose');
+      const hero = document.querySelector('header.hero').getBoundingClientRect();
+      const candidates = [
+        [hero.left + 20, Math.max(10, hero.top + 20)],
+        [Math.min(hero.right - 20, window.innerWidth - 20), Math.max(10, hero.top + 20)],
+      ];
+      for (const [x, y] of candidates) {
+        const el = document.elementFromPoint(x, y);
+        if (el && !comp.contains(el)) return { x, y };
+      }
+      return null;
+    });
+    expect(pt).not.toBeNull();
     await page.evaluate(({ x, y }) => {
       const target = document.elementFromPoint(x, y);
       target.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
         isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
       }));
-    }, { x: box.x + 400, y: box.y + 40 });
+    }, pt);
     await expect(composer).not.toHaveClass(/an-show/);
+    await expect(page.locator('body')).toHaveClass(/an-drawing/);
+  });
+
+  test('pointercancel mid-drag releases the gesture instead of swallowing later page moves', async ({ page }) => {
+    await countPagePointerEvents(page, 'header.hero');
+    const box = await page.locator('header.hero').boundingBox();
+    await page.keyboard.press('r');
+    await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      target.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch',
+        isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
+      }));
+      target.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch',
+        isPrimary: true, button: 0, buttons: 1, clientX: x + 40, clientY: y + 30,
+      }));
+      target.dispatchEvent(new PointerEvent('pointercancel', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch',
+        isPrimary: true, clientX: x + 40, clientY: y + 30,
+      }));
+      window.__pageEvents = [];
+      target.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerId: 8, pointerType: 'mouse',
+        isPrimary: true, clientX: x + 50, clientY: y + 40,
+      }));
+    }, { x: box.x + 50, y: box.y + 60 });
+    expect(await page.evaluate(() => window.__pageEvents)).toContain('pointermove');
   });
 });
