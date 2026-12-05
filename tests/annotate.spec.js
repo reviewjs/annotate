@@ -2281,3 +2281,111 @@ test.describe('Tool gestures and the page', () => {
     expect(await page.evaluate(() => window.__pageEvents)).toContain('pointermove');
   });
 });
+
+// ============================================================
+// PRECISE ANCHOR ELEMENT
+// ============================================================
+test.describe('Precise anchor element', () => {
+  async function lastAnchorIs(page, selector) {
+    return page.evaluate((selector) => {
+      const list = window.Annotate.comments();
+      const el = document.querySelector(list[list.length - 1].geom.selector);
+      return el === document.querySelector(selector);
+    }, selector);
+  }
+  async function post(page, text) {
+    const composer = page.locator('#__an_compose');
+    await expect(composer).toHaveClass(/an-show/);
+    await composer.locator('textarea').fill(text);
+    await composer.locator('.an-primary').click();
+  }
+
+  test('a pin on a heading is anchored to the heading', async ({ page }) => {
+    await page.keyboard.press('p');
+    await page.locator('header.hero h1').click();
+    await post(page, 'Pin on the heading');
+    expect(await lastAnchorIs(page, 'header.hero h1')).toBe(true);
+  });
+
+  test('a rectangle inside a paragraph is anchored to the paragraph', async ({ page }) => {
+    const box = await page.locator('.hero-sub').boundingBox();
+    await page.keyboard.press('r');
+    await dispatchPointerStroke(page, box.x + 20, box.y + 6, box.x + box.width / 2, box.y + box.height - 6);
+    await post(page, 'Box in the paragraph');
+    expect(await lastAnchorIs(page, '.hero-sub')).toBe(true);
+  });
+
+  test('a freehand stroke inside a heading is anchored to the heading', async ({ page }) => {
+    const box = await page.locator('header.hero h1').boundingBox();
+    await page.keyboard.press('d');
+    await dispatchPointerStroke(page, box.x + 20, box.y + 10, box.x + box.width / 2, box.y + box.height - 10);
+    await post(page, 'Stroke on the heading');
+    expect(await lastAnchorIs(page, 'header.hero h1')).toBe(true);
+  });
+
+  test('a rectangle across two elements keeps a container that holds both', async ({ page }) => {
+    const h = await page.locator('header.hero h1').boundingBox();
+    const p = await page.locator('.hero-sub').boundingBox();
+    await page.keyboard.press('r');
+    await dispatchPointerStroke(page, h.x + 10, h.y + 10, p.x + 60, p.y + p.height - 4);
+    await post(page, 'Box across heading and paragraph');
+    const ok = await page.evaluate(() => {
+      const list = window.Annotate.comments();
+      const el = document.querySelector(list[list.length - 1].geom.selector);
+      return el.contains(document.querySelector('header.hero h1')) && el.contains(document.querySelector('.hero-sub'));
+    });
+    expect(ok).toBe(true);
+  });
+
+  test('the rectangle is drawn back where it was made after a reload', async ({ page }) => {
+    const box = await page.locator('.hero-sub').boundingBox();
+    const from = { x: box.x + 20, y: box.y + 6 }, to = { x: box.x + 220, y: box.y + box.height - 6 };
+    await page.keyboard.press('r');
+    await dispatchPointerStroke(page, from.x, from.y, to.x, to.y);
+    await post(page, 'Stays in place');
+    await page.reload();
+    await page.waitForFunction(() => !!window.Annotate);
+    // Compare in the paragraph's frame (the page may scroll in between), and
+    // let the overlay settle: it is redrawn once the layout is final.
+    await expect.poll(async () => {
+      const para = await page.locator('.hero-sub').boundingBox();
+      const drawn = await page.locator('#__an_overlay rect').first().boundingBox();
+      // the stroke width adds a little around the shape
+      return Math.abs((drawn.x - para.x) - (from.x - box.x)) < 4 &&
+        Math.abs((drawn.y - para.y) - (from.y - box.y)) < 4 &&
+        Math.abs(drawn.width - (to.x - from.x)) < 6;
+    }).toBe(true);
+  });
+
+  test('a pin inside a section under an SPA #root stops at the section instead of #root', async ({ page }) => {
+    await page.evaluate(() => {
+      const root = Object.assign(document.createElement('div'), { id: 'spa-root' });
+      const sec = Object.assign(document.createElement('section'), { className: 'spa-sec' });
+      sec.style.padding = '24px';
+      const card = Object.assign(document.createElement('div'), { className: 'spa-card', textContent: 'Card body' });
+      card.style.height = '60px';
+      sec.appendChild(card);
+      root.appendChild(sec);
+      document.querySelector('header.hero').appendChild(root);
+    });
+    await page.keyboard.press('p');
+    await page.locator('.spa-card').click();
+    await post(page, 'Pin on SPA card');
+    expect(await lastAnchorIs(page, 'section.spa-sec')).toBe(true);
+  });
+
+  test('a form with an input named id still stores a valid selector', async ({ page }) => {
+    await page.evaluate(() => {
+      const form = Object.assign(document.createElement('form'), { className: 'clobber-form' });
+      form.style.padding = '24px';
+      const input = Object.assign(document.createElement('input'), { name: 'id', type: 'text' });
+      input.style.marginTop = '32px';
+      form.appendChild(input);
+      document.querySelector('header.hero').appendChild(form);
+    });
+    await page.keyboard.press('p');
+    await page.locator('form.clobber-form').click({ position: { x: 10, y: 10 } });
+    await post(page, 'Pin on clobbered form');
+    expect(await lastAnchorIs(page, 'form.clobber-form')).toBe(true);
+  });
+});

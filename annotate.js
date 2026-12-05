@@ -1206,11 +1206,13 @@
   // unique-ish css selector for an element (for re-anchoring overlays)
   function cssPath(node) {
     if (node === document.body) return "body";
-    if (node.id) return "#" + CSS.escape(node.id);
+    var ownId = node && node.getAttribute && node.getAttribute("id");
+    if (ownId) return "#" + CSS.escape(ownId);
     var parts = [];
     while (node && node.nodeType === 1 && node !== document.body) {
       var sel = node.nodeName.toLowerCase();
-      if (node.id) { parts.unshift("#" + CSS.escape(node.id)); break; }
+      var nid = node.getAttribute && node.getAttribute("id");
+      if (nid) { parts.unshift("#" + CSS.escape(nid)); break; }
       var i = 1, sib = node;
       while ((sib = sib.previousElementSibling))
         if (sib.nodeName === node.nodeName) i++;
@@ -2569,7 +2571,7 @@
       e.preventDefault();
       ownGesture(e);
       swallowClick = true;
-      var anchorEl = pickAnchor(e.target);
+      var anchorEl = preciseAnchor(e.target, e.pageX, e.pageY, 0, 0) || pickAnchor(e.target);
       var box = docBox(anchorEl);
       var fx = (e.pageX - box.x) / box.w, fy = (e.pageY - box.y) / box.h;
       openComposer(e.clientX + 6, e.clientY + 6, {
@@ -2586,7 +2588,7 @@
       ensureOverlay();
       var anchor = pickAnchor(e.target);
       drawing = {
-        tool: t, anchorEl: anchor, box: docBox(anchor), pointerId: e.pointerId,
+        tool: t, anchorEl: anchor, startTarget: e.target, box: docBox(anchor), pointerId: e.pointerId,
         startX: e.pageX, startY: e.pageY, points: [[e.pageX, e.pageY]], node: null,
       };
       // Capture pointer so pointermove/pointerup are reliably delivered during touch drawing
@@ -2632,7 +2634,7 @@
     ownGesture(e);
     var d = drawing; drawing = null;
     if (d.node) overlay.removeChild(d.node);
-    var box = d.box, geom;
+    var box = d.box, geom, precise;
     function clearSel() { try { window.getSelection && window.getSelection().removeAllRanges(); } catch (ex) {} }
     if (d.tool === "pen") {
       addPenPoint(d, e.pageX, e.pageY);
@@ -2640,6 +2642,14 @@
       if (d.points.length < 2 || Math.sqrt(dx * dx + dy * dy) < 6) {
         clearSel(); return setTool("cursor");
       }
+      var minX = d.points[0][0], maxX = minX, minY = d.points[0][1], maxY = minY;
+      for (var pi = 1; pi < d.points.length; pi++) {
+        var px = d.points[pi][0], py = d.points[pi][1];
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (py < minY) minY = py; if (py > maxY) maxY = py;
+      }
+      precise = preciseAnchor(d.startTarget, minX, minY, maxX - minX, maxY - minY);
+      if (precise) { d.anchorEl = precise; box = d.box = docBox(precise); }
       geom = { kind: "pen", selector: cssPath(d.anchorEl),
         points: d.points.map(function (p) { return [(p[0] - box.x) / box.w, (p[1] - box.y) / box.h]; }),
         vw: window.innerWidth, vh: window.innerHeight };
@@ -2647,6 +2657,8 @@
       var x0 = Math.min(d.startX, e.pageX), y0 = Math.min(d.startY, e.pageY);
       var w = Math.abs(e.pageX - d.startX), h = Math.abs(e.pageY - d.startY);
       if (w < 6 && h < 6) { clearSel(); return setTool("cursor"); }
+      precise = preciseAnchor(d.startTarget, x0, y0, w, h);
+      if (precise) { d.anchorEl = precise; box = d.box = docBox(precise); }
       geom = { kind: d.tool === "circle" ? "circle" : "rect", selector: cssPath(d.anchorEl),
         x: (x0 - box.x) / box.w, y: (y0 - box.y) / box.h, w: w / box.w, h: h / box.h,
         vw: window.innerWidth, vh: window.innerHeight };
@@ -2661,20 +2673,52 @@
   }
   var SEMANTIC_TAGS = /^(MAIN|ARTICLE|SECTION|ASIDE|HEADER|FOOTER|NAV)$/;
   var CONTAINER_CLASSES = /\b(container|wrap(?:per)?|content|layout|inner|page)\b/;
+  function isContainerAnchor(n) {
+    var cls = typeof n.className === "string" ? n.className : "";
+    if (SEMANTIC_TAGS.test(n.nodeName) || (n.classList && CONTAINER_CLASSES.test(cls))) {
+      var r = n.getBoundingClientRect();
+      return r.width > 80 && r.height > 40;
+    }
+    return false;
+  }
   function pickAnchor(target) {
-    var n = target;
-    while (n && n !== document.body) {
+    var n = target && target.nodeType === 1 ? target : target && target.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
       if (isOurs(n)) { n = n.parentElement; continue; }
-      var hasId = !!n.id;
-      var isSemantic = SEMANTIC_TAGS.test(n.nodeName);
-      var isContainer = n.classList && CONTAINER_CLASSES.test(n.className);
-      if (hasId || isSemantic || isContainer) {
+      var hasId = !!(n.getAttribute && n.getAttribute("id"));
+      if (isContainerAnchor(n)) return n;
+      if (hasId) {
         var r = n.getBoundingClientRect();
         if (r.width > 80 && r.height > 40) return n;
       }
       n = n.parentElement;
     }
     return document.body;
+  }
+  // pickAnchor() returns a large container (a section, a wrapper), so the
+  // stored selector says little about what the reviewer pointed at. When a
+  // gesture ends, look for the smallest meaningful element (a heading, an image,
+  // a paragraph, a link, a form control, or anything with an id) that contains
+  // the whole mark, starting from the element under the press. Stop at a
+  // containing semantic/container element so we never climb past <section> or
+  // .container to an outer SPA wrapper like #root or #app. Geometry stays
+  // relative to the chosen anchor, so the record format does not change. If
+  // nothing fits, the container from pickAnchor() is kept.
+  var PRECISE_TAGS = /^(H1|H2|H3|H4|H5|H6|P|IMG|PICTURE|FIGURE|VIDEO|SVG|A|BUTTON|LI|BLOCKQUOTE|LABEL|INPUT|SELECT|TEXTAREA|TABLE|FORM|DL)$/i;
+  function preciseAnchor(target, bx, by, bw, bh) {
+    var tol = 4, n = target && target.nodeType === 1 ? target : target && target.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
+      if (!isOurs(n)) {
+        var id = n.getAttribute && n.getAttribute("id");
+        if (PRECISE_TAGS.test(n.nodeName) || id || isContainerAnchor(n)) {
+          var r = docBox(n);
+          if (r.w >= 16 && r.h >= 12 && r.x - tol <= bx && r.y - tol <= by &&
+              r.x + r.w + tol >= bx + bw && r.y + r.h + tol >= by + bh) return n;
+        }
+      }
+      n = n.parentElement;
+    }
+    return null;
   }
   function clamp01(v) { return Math.max(0, Math.min(1, v)); }
 
