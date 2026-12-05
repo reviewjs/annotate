@@ -1163,11 +1163,13 @@ const createController = function (host) {
   // unique-ish css selector for an element (for re-anchoring overlays)
   function cssPath(node) {
     if (node === document.body) return "body";
-    if (node.id) return "#" + CSS.escape(node.id);
+    var ownId = node && node.getAttribute && node.getAttribute("id");
+    if (ownId) return "#" + CSS.escape(ownId);
     var parts = [];
     while (node && node.nodeType === 1 && node !== document.body) {
       var sel = node.nodeName.toLowerCase();
-      if (node.id) { parts.unshift("#" + CSS.escape(node.id)); break; }
+      var nid = node.getAttribute && node.getAttribute("id");
+      if (nid) { parts.unshift("#" + CSS.escape(nid)); break; }
       var i = 1, sib = node;
       while ((sib = sib.previousElementSibling))
         if (sib.nodeName === node.nodeName) i++;
@@ -2297,15 +2299,19 @@ const createController = function (host) {
     if (composer) return;
     composer = el("div", { id: "__an_compose" });
     ensureHost().appendChild(composer);
-    listen(document, "pointerdown", function (e) {
-      if (performance.now() - composerShownAt < 120) return;
-      // The name dialog opens over a draft whose Comment asked for a name;
-      // using the dialog must not cancel that draft.
-      var nameWrap = document.getElementById("__an_namewrap");
-      if (nameWrap && nameWrap.contains(e.target)) return;
-      if (composer.classList.contains("an-show") && !composer.contains(e.target))
-        cancelDraft();
-    });
+    listen(document, "pointerdown", dismissComposerOutside);
+  }
+  // A pointerdown outside the open composer discards its draft. onDown calls it
+  // directly when a tool keeps the gesture from the page (see ownGesture).
+  function dismissComposerOutside(e, keepTool) {
+    if (!composer) return;
+    if (performance.now() - composerShownAt < 120) return;
+    // The name dialog opens over a draft whose Comment asked for a name;
+    // using the dialog must not cancel that draft.
+    var nameWrap = document.getElementById("__an_namewrap");
+    if (nameWrap && nameWrap.contains(e.target)) return;
+    if (composer.classList.contains("an-show") && !composer.contains(e.target))
+      cancelDraft(keepTool);
   }
   function openComposer(x, y, draft) {
     ensureComposer();
@@ -2424,11 +2430,18 @@ const createController = function (host) {
     delete highlightRanges.__temp;
     tempMarks = [];
   }
-  function cancelDraft() {
+  function clearDrawing() {
+    if (!drawing) return;
+    if (drawing.node && drawing.node.parentNode) drawing.node.parentNode.removeChild(drawing.node);
+    drawing = null;
+  }
+  function cancelDraft(keepTool) {
+    clearDrawing();
     pendingDraft = null;
     clearTemp();
+    swallowClick = false;
     if (composer) composer.classList.remove("an-show");
-    setTool("cursor");
+    if (!keepTool) setTool("cursor");
   }
   function commitDraft(draft) {
     if (destroyed || pendingDraft !== draft) return;
@@ -2449,11 +2462,9 @@ const createController = function (host) {
   // ==========================================================================
   // TOOL INTERACTIONS (pointer events — mouse, touch, stylus)
   // ==========================================================================
-  var justCancelledDraw = false;
   listen(document, "pointerup", function (e) {
     if (!state.enabled) return;
     if (drawing) return;
-    if (justCancelledDraw) { justCancelledDraw = false; return; }
     if (state.tool === "pin") return;
     if (composer && composer.classList.contains("an-show")) return;
     if (composer && composer.contains(e.target)) return;
@@ -2473,15 +2484,50 @@ const createController = function (host) {
   });
 
   var drawing = null;
+  // While a tool is drawing, the gesture belongs to annotate: the page's own
+  // pointer handlers (sliders, carousels, drag-to-scroll) must not see it.
+  // onDown runs in the capture phase on document, so stopping propagation there
+  // also hides the event from annotate's bubble-phase document listeners; the
+  // housekeeping they would have done is run here instead.
+  function ownGesture(e) {
+    e.stopPropagation();
+    if (e.type === "pointerdown") {
+      var pop = document.getElementById("__an_colorpop");
+      if (pop) pop.classList.remove("an-show");
+      dismissComposerOutside(e, true);
+    }
+  }
+  // A pin or a shape is placed with a press; the click the browser fires after
+  // it must not follow a link or run a page button underneath. Set when a tool
+  // takes the press, used up by the next click. Keyboard clicks (detail 0, or
+  // empty pointerType on Gecko for Enter on a link) are never swallowed, and
+  // the next press starts afresh.
+  var swallowClick = false;
+  listen(document, "click", function (e) {
+    if (!swallowClick || e.detail === 0 || e.pointerType === "") return;
+    swallowClick = false;
+    if (isOurs(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Stopping the click also hides it from our own document click listeners.
+    var pop = document.getElementById("__an_colorpop");
+    if (pop) pop.classList.remove("an-show");
+  }, true);
+
   function onDown(e) {
+    swallowClick = false;
     if (!state.enabled) return;
+    if (e.isPrimary === false) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    // The name dialog too: a click there must not start a new pin or shape
-    // over the draft that is waiting for the name.
-    if (e.target.closest && (e.target.closest("#__an_bar") || e.target.closest("#__an_panel") || e.target.closest("#__an_compose") || e.target.closest("#__an_toasts") || e.target.closest("#__an_namewrap")))
+    // Skip annotate's own controls/dialogs so clicking them never starts a pin
+    // or shape underneath.
+    if (e.target.closest && e.target.closest("#__an_bar,#__an_panel,#__an_compose,#__an_toasts,#__an_namewrap,#__an_sharewrap,#__an_help,#__an_unsaved,#__an_plus"))
       return;
     var t = state.tool;
     if (t === "pin") {
+      e.preventDefault();
+      ownGesture(e);
+      swallowClick = true;
       var anchorEl = preciseAnchor(e.target, e.pageX, e.pageY, 0, 0) || pickAnchor(e.target);
       var box = docBox(anchorEl);
       var fx = (e.pageX - box.x) / box.w, fy = (e.pageY - box.y) / box.h;
@@ -2494,10 +2540,12 @@ const createController = function (host) {
     }
     if (t === "rect" || t === "circle" || t === "pen") {
       e.preventDefault();
+      ownGesture(e);
+      swallowClick = true;
       ensureOverlay();
       var anchor = pickAnchor(e.target);
       drawing = {
-        tool: t, anchorEl: anchor, startTarget: e.target, box: docBox(anchor),
+        tool: t, anchorEl: anchor, startTarget: e.target, box: docBox(anchor), pointerId: e.pointerId,
         startX: e.pageX, startY: e.pageY, points: [[e.pageX, e.pageY]], node: null,
       };
       // Capture pointer so pointermove/pointerup are reliably delivered during touch drawing
@@ -2507,7 +2555,10 @@ const createController = function (host) {
   }
   function onMove(e) {
     if (!drawing) return;
+    if (!state.enabled) { clearDrawing(); return; }
+    if (drawing.pointerId != null && e.pointerId != null && e.pointerId !== drawing.pointerId) return;
     e.preventDefault();
+    ownGesture(e);
     var d = drawing;
     if (d.node) overlay.removeChild(d.node);
     if (d.tool === "rect") {
@@ -2535,44 +2586,65 @@ const createController = function (host) {
   }
   function onUp(e) {
     if (!drawing) return;
+    if (!state.enabled) { clearDrawing(); return; }
+    if (drawing.pointerId != null && e.pointerId != null && e.pointerId !== drawing.pointerId) return;
+    ownGesture(e);
     var d = drawing; drawing = null;
     if (d.node) overlay.removeChild(d.node);
-    var xs = d.points.map(function (p) { return p[0]; }).concat([e.pageX]);
-    var ys = d.points.map(function (p) { return p[1]; }).concat([e.pageY]);
-    var bx = Math.min.apply(null, xs), by = Math.min.apply(null, ys);
-    var precise = preciseAnchor(d.startTarget, bx, by, Math.max.apply(null, xs) - bx, Math.max.apply(null, ys) - by);
-    if (precise) { d.anchorEl = precise; d.box = docBox(precise); }
-    var box = d.box, geom;
+    var box = d.box, geom, precise;
     function clearSel() { try { window.getSelection && window.getSelection().removeAllRanges(); } catch (ex) {} }
     if (d.tool === "pen") {
       addPenPoint(d, e.pageX, e.pageY);
       var dx = e.pageX - d.startX, dy = e.pageY - d.startY;
       if (d.points.length < 2 || Math.sqrt(dx * dx + dy * dy) < 6) {
-        clearSel(); justCancelledDraw = true; return setTool("cursor");
+        clearSel(); return setTool("cursor");
       }
+      var minX = d.points[0][0], maxX = minX, minY = d.points[0][1], maxY = minY;
+      for (var pi = 1; pi < d.points.length; pi++) {
+        var px = d.points[pi][0], py = d.points[pi][1];
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (py < minY) minY = py; if (py > maxY) maxY = py;
+      }
+      precise = preciseAnchor(d.startTarget, minX, minY, maxX - minX, maxY - minY);
+      if (precise) { d.anchorEl = precise; box = d.box = docBox(precise); }
       geom = { kind: "pen", selector: cssPath(d.anchorEl),
         points: d.points.map(function (p) { return [(p[0] - box.x) / box.w, (p[1] - box.y) / box.h]; }),
         vw: window.innerWidth, vh: window.innerHeight };
     } else {
       var x0 = Math.min(d.startX, e.pageX), y0 = Math.min(d.startY, e.pageY);
       var w = Math.abs(e.pageX - d.startX), h = Math.abs(e.pageY - d.startY);
-      if (w < 6 && h < 6) { clearSel(); justCancelledDraw = true; return setTool("cursor"); }
+      if (w < 6 && h < 6) { clearSel(); return setTool("cursor"); }
+      precise = preciseAnchor(d.startTarget, x0, y0, w, h);
+      if (precise) { d.anchorEl = precise; box = d.box = docBox(precise); }
       geom = { kind: d.tool === "circle" ? "circle" : "rect", selector: cssPath(d.anchorEl),
         x: (x0 - box.x) / box.w, y: (y0 - box.y) / box.h, w: w / box.w, h: h / box.h,
         vw: window.innerWidth, vh: window.innerHeight };
     }
     openComposer(e.clientX + 6, e.clientY + 6, { type: d.tool === "pen" ? "pen" : "shape", color: state.color, geom: geom });
   }
+  function onCancel(e) {
+    if (!drawing) return;
+    if (drawing.pointerId != null && e.pointerId != null && e.pointerId !== drawing.pointerId) return;
+    ownGesture(e);
+    clearDrawing();
+  }
   var SEMANTIC_TAGS = /^(MAIN|ARTICLE|SECTION|ASIDE|HEADER|FOOTER|NAV)$/;
   var CONTAINER_CLASSES = /\b(container|wrap(?:per)?|content|layout|inner|page)\b/;
+  function isContainerAnchor(n) {
+    var cls = typeof n.className === "string" ? n.className : "";
+    if (SEMANTIC_TAGS.test(n.nodeName) || (n.classList && CONTAINER_CLASSES.test(cls))) {
+      var r = n.getBoundingClientRect();
+      return r.width > 80 && r.height > 40;
+    }
+    return false;
+  }
   function pickAnchor(target) {
-    var n = target;
-    while (n && n !== document.body) {
+    var n = target && target.nodeType === 1 ? target : target && target.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
       if (isOurs(n)) { n = n.parentElement; continue; }
-      var hasId = !!n.id;
-      var isSemantic = SEMANTIC_TAGS.test(n.nodeName);
-      var isContainer = n.classList && CONTAINER_CLASSES.test(n.className);
-      if (hasId || isSemantic || isContainer) {
+      var hasId = !!(n.getAttribute && n.getAttribute("id"));
+      if (isContainerAnchor(n)) return n;
+      if (hasId) {
         var r = n.getBoundingClientRect();
         if (r.width > 80 && r.height > 40) return n;
       }
@@ -2584,17 +2656,22 @@ const createController = function (host) {
   // stored selector says little about what the reviewer pointed at. When a
   // gesture ends, look for the smallest meaningful element (a heading, an image,
   // a paragraph, a link, a form control, or anything with an id) that contains
-  // the whole mark, starting from the element under the press. Geometry stays
+  // the whole mark, starting from the element under the press. Stop at a
+  // containing semantic/container element so we never climb past <section> or
+  // .container to an outer SPA wrapper like #root or #app. Geometry stays
   // relative to the chosen anchor, so the record format does not change. If
   // nothing fits, the container from pickAnchor() is kept.
   var PRECISE_TAGS = /^(H1|H2|H3|H4|H5|H6|P|IMG|PICTURE|FIGURE|VIDEO|SVG|A|BUTTON|LI|BLOCKQUOTE|LABEL|INPUT|SELECT|TEXTAREA|TABLE|FORM|DL)$/i;
   function preciseAnchor(target, bx, by, bw, bh) {
     var tol = 4, n = target && target.nodeType === 1 ? target : target && target.parentElement;
-    while (n && n !== document.body) {
-      if (!isOurs(n) && (PRECISE_TAGS.test(n.nodeName) || n.id)) {
-        var r = docBox(n);
-        if (r.w >= 16 && r.h >= 12 && r.x - tol <= bx && r.y - tol <= by &&
-            r.x + r.w + tol >= bx + bw && r.y + r.h + tol >= by + bh) return n;
+    while (n && n !== document.body && n !== document.documentElement) {
+      if (!isOurs(n)) {
+        var id = n.getAttribute && n.getAttribute("id");
+        if (PRECISE_TAGS.test(n.nodeName) || id || isContainerAnchor(n)) {
+          var r = docBox(n);
+          if (r.w >= 16 && r.h >= 12 && r.x - tol <= bx && r.y - tol <= by &&
+              r.x + r.w + tol >= bx + bw && r.y + r.h + tol >= by + bh) return n;
+        }
       }
       n = n.parentElement;
     }
@@ -2605,6 +2682,7 @@ const createController = function (host) {
   listen(document, "pointerdown", onDown, true);
   listen(document, "pointermove", onMove, true);
   listen(document, "pointerup", onUp, true);
+  listen(document, "pointercancel", onCancel, true);
 
   // ==========================================================================
   // TOOLBAR + PANEL UI
