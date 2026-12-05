@@ -2103,3 +2103,64 @@ test.describe('first comment before a name is set', () => {
     }
   }
 });
+
+// ============================================================
+// THE CLICK AFTER A TOOL PRESS
+// ============================================================
+test.describe('Click after a tool press', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      window.__pageClicks = 0;
+      const hero = document.querySelector('header.hero');
+      const link = Object.assign(document.createElement('a'), { id: 't-link', href: '#navigated', textContent: 'Test link' });
+      const button = Object.assign(document.createElement('button'), { id: 't-button', type: 'button', textContent: 'Test button' });
+      button.addEventListener('click', () => { window.__pageClicks++; });
+      hero.append(link, ' ', button);
+    });
+  });
+
+  test('a pin dropped on a link does not follow it', async ({ page }) => {
+    await page.keyboard.press('p');
+    await page.locator('#t-link').click();
+    await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+    expect(await page.evaluate(() => location.hash)).not.toBe('#navigated');
+    // annotate's own controls still take clicks
+    await page.locator('#__an_compose .an-ghost').click();
+    await expect(page.locator('#__an_compose')).not.toHaveClass(/an-show/);
+  });
+
+  test('a pin dropped on a button does not run the page\'s handler', async ({ page }) => {
+    await page.keyboard.press('p');
+    await page.locator('#t-button').click();
+    await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+    expect(await page.evaluate(() => window.__pageClicks)).toBe(0);
+  });
+
+  test('a click with the rectangle tool on a link does not follow it', async ({ page }) => {
+    // Too small to be a shape: the tool is cancelled on release, before the click.
+    await page.keyboard.press('r');
+    await page.locator('#t-link').click();
+    expect(await page.evaluate(() => location.hash)).not.toBe('#navigated');
+  });
+
+  test('keyboard activation of a link still works after a tool press', async ({ page }) => {
+    await page.keyboard.press('p');
+    const box = await page.locator('#t-button').boundingBox();
+    // Press without emitting a click so swallowClick stays armed, then activate
+    // a link from the keyboard (Gecko emits detail === 1 with pointerType "").
+    await page.evaluate(({ x, y }) => {
+      document.getElementById('t-button').dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
+      }));
+    }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    await page.locator('#t-link').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(() => location.hash)).toBe('#navigated');
+  });
+
+  test('browsing still clicks through', async ({ page }) => {
+    await page.locator('#t-button').click();
+    expect(await page.evaluate(() => window.__pageClicks)).toBe(1);
+  });
+});

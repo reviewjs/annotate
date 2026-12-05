@@ -2470,6 +2470,7 @@
   function cancelDraft() {
     pendingDraft = null;
     clearTemp();
+    swallowClick = false;
     if (composer) composer.classList.remove("an-show");
     setTool("cursor");
   }
@@ -2516,7 +2517,25 @@
   });
 
   var drawing = null;
+  // A pin or a shape is placed with a press; the click the browser fires after
+  // it must not follow a link or run a page button underneath. Set when a tool
+  // takes the press, used up by the next click. Keyboard clicks (detail 0, or
+  // empty pointerType on Gecko for Enter on a link) are never swallowed, and
+  // the next press starts afresh.
+  var swallowClick = false;
+  listen(document, "click", function (e) {
+    if (!swallowClick || e.detail === 0 || e.pointerType === "") return;
+    swallowClick = false;
+    if (isOurs(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Stopping the click also hides it from our own document click listeners.
+    var pop = document.getElementById("__an_colorpop");
+    if (pop) pop.classList.remove("an-show");
+  }, true);
+
   function onDown(e) {
+    swallowClick = false;
     if (!state.enabled) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     // The name dialog too: a click there must not start a new pin or shape
@@ -2525,6 +2544,7 @@
       return;
     var t = state.tool;
     if (t === "pin") {
+      swallowClick = true;
       var anchorEl = pickAnchor(e.target);
       var box = docBox(anchorEl);
       var fx = (e.pageX - box.x) / box.w, fy = (e.pageY - box.y) / box.h;
@@ -2537,6 +2557,7 @@
     }
     if (t === "rect" || t === "circle" || t === "pen") {
       e.preventDefault();
+      swallowClick = true;
       ensureOverlay();
       var anchor = pickAnchor(e.target);
       drawing = {
