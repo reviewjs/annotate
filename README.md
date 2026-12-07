@@ -116,6 +116,26 @@ Configure with `data-` attributes on the script tag — all optional:
 | `data-post-url` | — | URL that receives an explicit HTTP POST of the current page's export JSON. Adds **Send feedback**. |
 | `data-share-email` | — | Email address or URL template for **Share**. `{page}`, `{count}`, and `{summary}` become URL-encoded values for a prefilled GitHub, GitLab, Jira, or other issue URL. |
 
+### Language
+
+The UI is in English by default. To use another language, load its table
+before annotate.js and name it:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/locales/fr.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" data-locale="fr" defer></script>
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `data-locale` / `locale` | `en` | `fr`, any registered table, or `auto` (the first of the browser's languages that has a table). |
+| `messages` | — | Object config only: override single texts, keyed by the English text. Values are strings or plural forms (`{ one, other }`); `{name}` placeholders are filled in. |
+
+Tables live in `locales/` and register themselves on `window.AnnotateLocales`.
+A missing text falls back to English. To add a language, copy `locales/fr.js`,
+translate the values, and run `npm run test:server`: it checks that every text
+is covered and that placeholders match.
+
 For programmatic setup, import the ES module and call `init(config)`:
 
 ```bash

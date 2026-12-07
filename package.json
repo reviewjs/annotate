@@ -25,6 +25,7 @@
       "types": "./annotate.d.mts",
       "default": "./annotate.mjs"
     },
+    "./locales/*": "./locales/*",
     "./package.json": "./package.json"
   },
   "unpkg": "annotate.js",
@@ -35,6 +36,7 @@
     "annotate.d.ts",
     "annotate.d.mts",
     "annotate.d.cts",
+    "locales/",
     "examples/feedback-server.cjs",
     "examples/annotate-server.cjs",
     "README.md",
@@ -49,7 +51,7 @@
     "version": "node scripts/set-version.mjs && npm run build && git add -A",
     "prepack": "npm run build",
     "publish:npm": "npm publish --access public",
-    "test:server": "node --test scripts/tests/feedback-server.test.cjs scripts/tests/annotate-server.test.cjs",
+    "test:server": "node --test scripts/tests/feedback-server.test.cjs scripts/tests/annotate-server.test.cjs scripts/tests/locales.test.cjs",
     "test": "playwright test",
     "test:chromium": "playwright test --project=chromium",
     "test:mobile": "playwright test --project=mobile-chrome --project=mobile-safari",
