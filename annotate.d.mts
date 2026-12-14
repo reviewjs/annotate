@@ -37,7 +37,20 @@ export interface AnnotateConfig {
   credentials?: 'omit' | 'same-origin' | 'include';
   /** Integrator-managed auth. Replaces the built-in invite-link exchange. */
   auth?: AnnotateAuth;
+  /**
+   * UI language. Default "en". Any other value needs its table, registered on
+   * window.AnnotateLocales (for example by loading locales/fr.js first).
+   * "auto" picks the first of the browser's languages that has a table.
+   */
+  locale?: string;
+  /**
+   * Per-message overrides, keyed by the English text. A value is a string or
+   * plural forms ({ one, other, ... }); "{name}" placeholders are filled in.
+   */
+  messages?: Record<string, AnnotateMessage>;
 }
+
+export type AnnotateMessage = string | Partial<Record<'zero' | 'one' | 'two' | 'few' | 'many' | 'other', string>>;
 
 export interface AnnotateAuth {
   /** Returns a bearer token for the backend, or null when signed out. */
