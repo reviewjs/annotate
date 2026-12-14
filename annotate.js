@@ -193,7 +193,7 @@
     catch (e) { return n === 1 ? "one" : "other"; }
   }
   function tx(key, vars) {
-    var own = Object.prototype.hasOwnProperty.call(MESSAGES, key);
+    var own = Object.prototype.hasOwnProperty.call(MESSAGES, key) && !!MESSAGES[key];
     var msg = own ? MESSAGES[key] : (EN_PLURALS[key] || key);
     if (msg && typeof msg === "object") {
       var form = vars && typeof vars.count === "number" ? pluralForm(own ? LOCALE : "en", vars.count) : "other";
@@ -1487,14 +1487,14 @@
     background: var(--an-surface-2); border-radius:10px; padding:8px 10px 8px 31px;
     font:13px var(--an-font); outline:none; color: var(--an-fg); transition:border-color .15s; }
   .an-search input:focus { border-color: var(--an-border-strong); }
-  .an-filters { display:flex; gap:6px; }
+  .an-filters { display:flex; flex-wrap:wrap; gap:6px; }
   .an-chip { padding:4px 11px; border-radius:20px; border:1px solid var(--an-border);
     background: var(--an-surface); cursor:pointer; color: var(--an-muted);
     font:500 12px var(--an-font); transition: all .15s; }
   .an-chip:hover { border-color: var(--an-border-strong); color: var(--an-fg); }
   .an-chip.an-on { background: var(--an-btn-bg); color: var(--an-btn-fg);
     border-color: var(--an-btn-bg); }
-  .an-sort { margin-left:auto; padding:3px 6px; border-radius:20px; border:1px solid var(--an-border);
+  .an-sort { margin-left:auto; max-width:100%; padding:3px 6px; border-radius:20px; border:1px solid var(--an-border);
     background: var(--an-surface); color: var(--an-muted); font:500 12px var(--an-font); cursor:pointer; }
   .an-sort:hover { border-color: var(--an-border-strong); color: var(--an-fg); }
   .an-list { flex:1; overflow-y:auto; padding:8px 12px 16px; }
@@ -2196,7 +2196,7 @@
     return { status: exactCount === 0 ? "lost" : "ambiguous" };
   }
 
-  // Explicit tx("can't find your text") marker instead of a silent guess: shown
+  // Explicit "can't find your text" marker instead of a silent guess: shown
   // when a highlight's quote has disappeared (0 matches) or been duplicated
   // (2+ matches) since it was written. `slot` is the pre-computed stack index
   // among unanchored comments (see renderAll) so positioning stays O(1).
@@ -2219,7 +2219,7 @@
     clearVisuals();
     anchorCache = {};
     sizeOverlay();
-    // Running stack slots so the floating "unanchored" / tx("anchor missing")
+    // Running stack slots so the floating "unanchored" / "anchor missing"
     // markers don't each scan the whole comment list to find their offset.
     var unanchoredSlot = 0, missingSlot = 0;
     state.comments.forEach(function (c) {
@@ -2296,7 +2296,7 @@
     // element no longer exists we must NOT silently redraw the shape over
     // <body> — that pretends the annotation still lives where it was meant
     // to. Draw only when the anchor can be resolved; otherwise surface a
-    // floating tx("anchor missing") badge the user can open to reposition or delete.
+    // floating "anchor missing" badge the user can open to reposition or delete.
     var anchorEl = c.geom.selector ? resolveAnchorEl(c.geom.selector) : null;
     if (!anchorEl) { c.__anchorMissing = true; renderMissingAnchor(c, missingSlot); return; }
     c.__anchorMissing = false;
@@ -3479,24 +3479,31 @@
     var events = [{ at: c.createdAt, by: { id: c.authorId, name: c.author }, kind: "created" }];
     if (c.editedAt) events.push({ at: c.editedAt, by: { id: c.authorId, name: c.author }, kind: "edited" });
     if (c.assignedAt && c.assignee) events.push({ at: c.assignedAt, by: null, kind: "assigned", to: c.assignee });
-    c.replies.forEach(function (r) { events.push({ at: r.createdAt, by: { id: r.authorId, name: r.author }, kind: tx("replied") }); });
+    c.replies.forEach(function (r) { events.push({ at: r.createdAt, by: { id: r.authorId, name: r.author }, kind: "replied" }); });
     if (c.resolved && c.resolvedAt) events.push({ at: c.resolvedAt, by: c.resolvedBy ? { id: c.resolvedBy, name: whoIs(c, c.resolvedBy) } : null, kind: "status", to: c.status });
     return events.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
   }
   function describeEvent(e) {
     var mine = e.by && (e.by.id ? e.by.id === state.authorId : !state.authorId && e.by.name === state.author);
-    var who = !e.by ? "" : mine ? tx("You") : e.by.name || tx("Someone");
     var label = function (s) { return STATUSES[s] || s; };
-    var what = {
-      created: tx("raised this comment"),
-      edited: tx("edited the comment"),
-      status: e.from ? tx("changed status: {from} → {to}", { from: label(e.from), to: label(e.to) }) : tx("marked it {status}", { status: label(e.to) }),
-      assigned: e.to ? tx("assigned it to {name}", { name: e.to.name }) : tx("removed the assignee"),
-      replied: tx("replied"),
-      reply_deleted: tx("deleted a reply"),
-      deleted: tx("deleted the comment"),
-    }[e.kind] || e.kind;
-    return (who ? who + " " : "") + (who ? what : what.charAt(0).toUpperCase() + what.slice(1));
+    var vars = { who: !e.by ? "" : mine ? tx("You") : e.by.name || tx("Someone"), name: e.to && e.to.name, from: label(e.from), to: label(e.to), status: label(e.to) };
+    // Whole sentences, because the verb can depend on the person: [no person, you, someone else].
+    var line = {
+      created: [tx("raised this comment"), tx("You raised this comment"), tx("{who} raised this comment", vars)],
+      edited: [tx("edited the comment"), tx("You edited the comment"), tx("{who} edited the comment", vars)],
+      status: e.from
+        ? [tx("changed status: {from} → {to}", vars), tx("You changed status: {from} → {to}", vars), tx("{who} changed status: {from} → {to}", vars)]
+        : [tx("marked it {status}", vars), tx("You marked it {status}", vars), tx("{who} marked it {status}", vars)],
+      assigned: e.to
+        ? [tx("assigned it to {name}", vars), tx("You assigned it to {name}", vars), tx("{who} assigned it to {name}", vars)]
+        : [tx("removed the assignee"), tx("You removed the assignee"), tx("{who} removed the assignee", vars)],
+      replied: [tx("replied"), tx("You replied"), tx("{who} replied", vars)],
+      reply_deleted: [tx("deleted a reply"), tx("You deleted a reply"), tx("{who} deleted a reply", vars)],
+      deleted: [tx("deleted the comment"), tx("You deleted the comment"), tx("{who} deleted the comment", vars)],
+    }[e.kind];
+    if (e.by) return !line ? vars.who + " " + e.kind : mine ? line[1] : line[2];
+    var bare = line ? line[0] : e.kind;
+    return bare.charAt(0).toUpperCase() + bare.slice(1);
   }
   function drawHistory(box, events, note) {
     box.innerHTML = "";

@@ -75,4 +75,51 @@ test.describe('Locale', () => {
     await page.evaluate(() => window.Annotate.export());
     await expect(page.locator('.an-toast', { hasText: 'One comment saved' })).toBeVisible();
   });
+
+  test('history lines are whole sentences for you, for someone else and without a person', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.AnnotateConfig = { messages: { '{who} replied': '{who} · dodano odpowiedź' } };
+      localStorage.setItem('an-author', 'Test User');
+      localStorage.setItem('annotate:locale', JSON.stringify({ comments: [{
+        id: 'hist-fr', page: 'locale:' + location.pathname, type: 'note', author: 'Test User', text: 'Faute dans le titre',
+        color: '#f59e0b', resolved: true, resolvedAt: '2026-01-04T00:00:00.000Z',
+        replies: [
+          { id: 'r1', author: 'Test User', text: 'Corrigé', createdAt: '2026-01-02T00:00:00.000Z' },
+          { id: 'r2', author: 'Anna', text: 'Merci', createdAt: '2026-01-03T00:00:00.000Z' },
+        ],
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-04T00:00:00.000Z',
+      }] }));
+    });
+    await page.goto('/tests/fixtures/locale');
+    await page.waitForFunction(() => !!window.Annotate);
+    await page.evaluate(() => window.Annotate.open());
+    await page.locator('.an-chip[data-f="all"]').click();
+    const card = page.locator('.an-card', { hasText: 'Faute dans le titre' });
+    await card.hover();
+    await card.locator('.an-histbtn').click();
+    await expect(card.locator('.an-hlist li span:first-child')).toHaveText([
+      'Vous avez créé ce commentaire',
+      'Vous avez répondu',
+      'Anna · dodano odpowiedź', // the table decides where the name goes
+      'Marqué Résolu',
+    ]);
+  });
+
+  test('long labels wrap the filter row instead of clipping the sort menu', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.AnnotateConfig = { messages: {
+        'Open': 'Otwarte komentarze', 'Resolved': 'Rozwiązane', 'All': 'Wszystkie',
+        'Latest activity': 'Ostatnia aktywność w komentarzach',
+      } };
+    });
+    await freshPage(page, '/');
+    await page.evaluate(() => window.Annotate.open());
+    const row = page.locator('.an-filters');
+    await expect(row).toBeVisible();
+    expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await row.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return [...el.children].every(c => c.getBoundingClientRect().right <= box.right + 0.5);
+    })).toBe(true);
+  });
 });

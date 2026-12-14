@@ -134,7 +134,8 @@ before annotate.js and name it:
 Tables live in `locales/` and register themselves on `window.AnnotateLocales`.
 A missing text falls back to English. To add a language, copy `locales/fr.js`,
 translate the values, and run `npm run test:server`: it checks that every text
-is covered and that placeholders match.
+is covered, that placeholders and markup match, and that each count has the
+plural forms the language needs (Polish: `one`, `few`, `many`, `other`).
 
 For programmatic setup, import the ES module and call `init(config)`:
 
