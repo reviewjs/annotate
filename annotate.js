@@ -2200,6 +2200,23 @@
     return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== "hidden";
   }
 
+  // A mark whose point has scrolled out of its scroll container is not drawn,
+  // so it cannot float over the app's header or sidebar.
+  function markClipped(anchorEl, box, g) {
+    var fx, fy;
+    if (!g) return false;
+    if (g.kind === "pen" && g.points && g.points.length) { fx = g.points[0][0]; fy = g.points[0][1]; }
+    else if (g.kind === "rect" || g.kind === "circle") { fx = g.x + g.w / 2; fy = g.y + g.h / 2; }
+    else if (typeof g.x === "number" && typeof g.y === "number") { fx = g.x; fy = g.y; }
+    else return false;
+    var px = box.x + fx * box.w - window.scrollX, py = box.y + fy * box.h - window.scrollY;
+    for (var sp = scrollParent(anchorEl); sp; sp = scrollParent(sp)) {
+      var r = sp.getBoundingClientRect();
+      if (px < r.left - 2 || px > r.right + 2 || py < r.top - 2 || py > r.bottom + 2) return true;
+    }
+    return false;
+  }
+
   function renderBlock(c) {
     var anchorEl = c.geom.selector ? resolveAnchorEl(c.geom.selector) : null;
     if (!anchorVisible(anchorEl)) return;
@@ -2237,6 +2254,7 @@
     var box = docBox(anchorEl);
     rememberAnchor(c, box);
     var g = c.geom;
+    if (markClipped(anchorEl, box, g)) return;
     var node;
     if (g.kind === "rect") {
       node = svgEl("rect", {
@@ -2322,6 +2340,7 @@
     if (!anchorVisible(anchorEl)) return;
     var box = docBox(anchorEl);
     rememberAnchor(c, box);
+    if (markClipped(anchorEl, box, c.geom)) return;
     var idx = state.comments.indexOf(c) + 1;
     var pin = el("div", { class: "an-pin" + (c.id === state.activeId ? " an-active" : ""), title: c.text || "" },
       [el("span", { text: String(idx) })]);
@@ -2681,16 +2700,40 @@
     }
     return false;
   }
+  // Many apps keep a fixed-height shell (#root at 100vh) and scroll an inner
+  // element instead of the window. The shell never moves, so a mark anchored
+  // to it (or to the scroller itself) stays put while the content scrolls
+  // under it. Anchors therefore never climb past a scroll container: the
+  // search stops at the content inside it, which moves with the scroll.
+  function isScroller(n) {
+    if (!n || n.nodeType !== 1 || n === document.body || n === document.documentElement) return false;
+    var cs = getComputedStyle(n);
+    return (/(auto|scroll|overlay)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1) ||
+      (/(auto|scroll|overlay)/.test(cs.overflowX) && n.scrollWidth > n.clientWidth + 1);
+  }
+  function scrollParent(n) {
+    n = n && n.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
+      if (isScroller(n)) return n;
+      n = n.parentElement;
+    }
+    return null;
+  }
   function pickAnchor(target) {
-    var n = target && target.nodeType === 1 ? target : target && target.parentElement;
+    var n = target && target.nodeType === 1 ? target : target && target.parentElement, prev = null;
     while (n && n !== document.body && n !== document.documentElement) {
       if (isOurs(n)) { n = n.parentElement; continue; }
+      if (isScroller(n)) {
+        var inner = prev || n.firstElementChild;
+        if (inner && inner.getBoundingClientRect().height > 0) return inner;
+      }
       var hasId = !!(n.getAttribute && n.getAttribute("id"));
       if (isContainerAnchor(n)) return n;
       if (hasId) {
         var r = n.getBoundingClientRect();
         if (r.width > 80 && r.height > 40) return n;
       }
+      prev = n;
       n = n.parentElement;
     }
     return document.body;
@@ -2708,6 +2751,7 @@
   function preciseAnchor(target, bx, by, bw, bh) {
     var tol = 4, n = target && target.nodeType === 1 ? target : target && target.parentElement;
     while (n && n !== document.body && n !== document.documentElement) {
+      if (isScroller(n)) return null; // see pickAnchor: never anchor outside the scroll container
       if (!isOurs(n)) {
         var id = n.getAttribute && n.getAttribute("id");
         if (PRECISE_TAGS.test(n.nodeName) || id || isContainerAnchor(n)) {
@@ -3987,13 +4031,21 @@
       var targetY = null;
       if (c.type === "highlight" && c.anchor) {
         var m = document.querySelector('[data-an="' + id + '"]');
-        if (m) targetY = m.getBoundingClientRect().top + window.scrollY - 120;
+        if (m && scrollParent(m)) m.scrollIntoView({ behavior: "smooth", block: "center" });
+        else if (m) targetY = m.getBoundingClientRect().top + window.scrollY - 120;
       } else if (c.geom) {
         var ae = c.geom.selector ? resolveAnchorEl(c.geom.selector) : document.body;
         if (ae) {
           var box = docBox(ae);
           var fy = c.geom.y != null ? c.geom.y : (c.geom.points ? c.geom.points[0][1] : 0.2);
           targetY = box.y + fy * box.h - 160;
+          // Inside a scroll container, scrolling the window does nothing.
+          var sp = scrollParent(ae);
+          if (sp) {
+            var vr = ae.getBoundingClientRect(), sr = sp.getBoundingClientRect();
+            sp.scrollBy({ top: vr.top + fy * vr.height - sr.top - 140, behavior: "smooth" });
+            targetY = null;
+          }
         }
       }
       if (targetY != null) window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
