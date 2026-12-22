@@ -648,40 +648,32 @@ test.describe('Export / Import', () => {
     expect(download.suggestedFilename()).toMatch(/^annotate-.*\.json$/);
   });
 
-  test('copy button copies the complete export JSON', async ({ page }) => {
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: { writeText: async text => { window.__copiedComments = text; } },
-      });
-    });
-
-    const button = page.locator('#__an_foot .an-footrow button', { hasText: 'Copy' });
-    await expect(button).toHaveAttribute('title', 'Copy comments as JSON');
-    await expect(button).toHaveAttribute('aria-label', 'Copy comments as JSON');
-    await button.click();
-
-    const copied = await page.evaluate(() => ({
-      payload: JSON.parse(window.__copiedComments),
+  test('download button saves the complete export JSON', async ({ page }) => {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#__an_foot .an-footrow button', { hasText: 'Download' }).click(),
+    ]);
+    const payload = JSON.parse(await require('node:fs/promises').readFile(await download.path(), 'utf8'));
+    const now = await page.evaluate(() => ({
       comments: window.Annotate.comments(),
       version: window.Annotate.version,
       project: window.Annotate.config.project,
       url: location.href,
     }));
-    expect(copied.payload).toMatchObject({
-      annotate: copied.version,
+    expect(payload).toMatchObject({
+      annotate: now.version,
       kind: 'annotate-export',
-      page: copied.comments[0].page,
-      url: copied.url,
-      project: copied.project,
-      comments: copied.comments,
+      page: now.comments[0].page,
+      url: now.url,
+      project: now.project,
+      comments: now.comments,
     });
-    expect(copied.payload.exportedViewport).toEqual(expect.objectContaining({
+    expect(payload.exportedViewport).toEqual(expect.objectContaining({
       vw: expect.any(Number),
       vh: expect.any(Number),
       dpr: expect.any(Number),
     }));
-    expect(Date.parse(copied.payload.exportedAt)).not.toBeNaN();
+    expect(Date.parse(payload.exportedAt)).not.toBeNaN();
   });
 
   test('import JSON file merges comments', async ({ page }) => {

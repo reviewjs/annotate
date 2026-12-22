@@ -1,5 +1,5 @@
 // @ts-check
-// Annotate.toMarkdown() and the two "copy for a coding agent" buttons.
+// Annotate.toMarkdown() and the two buttons that copy it.
 const { test, expect } = require('@playwright/test');
 
 const CONTENT = `
@@ -46,6 +46,7 @@ async function open(page, comments = [], { content = CONTENT, before, title = 'S
   await expect(page.locator('#__an_bar')).toBeVisible();
 }
 const markdown = (page, ...args) => page.evaluate(args => window.Annotate.toMarkdown(...args), args);
+const copyButton = page => page.locator('#__an_foot').getByRole('button', { name: /copy/i });
 // The section of one comment, without its heading.
 const section = (text, number) => {
   const part = text.split(/^### Comment /m).find(s => s.startsWith(number + ' '));
@@ -310,27 +311,30 @@ test('the text stays English in a translated interface, and leaves out links to 
   expect(text).toContain('<http://localhost:4200/markdown-page>');
 });
 
-test('the footer button copies the open comments, the card button copies one', async ({ page }) => {
+test('the one Copy button copies the open comments as text, the button on a card copies that comment', async ({ page }) => {
   await open(page, [pin('a', '#title'), pin('b', '#intro'), pin('c', '#map', { record: { status: 'wont_fix', resolved: true } })]);
   await page.evaluate(() => window.Annotate.open());
-  await page.locator('#__an_foot').getByRole('button', { name: 'Copy for coding agent' }).click();
-  await expect(page.locator('.an-toast', { hasText: 'Copied 2 comments for your coding agent' })).toBeVisible();
-  await page.locator('.an-card', { hasText: 'Text of b' }).getByRole('button', { name: 'Copy this comment for a coding agent' }).click();
-  await expect(page.locator('.an-toast', { hasText: 'Copied 1 comment for your coding agent' })).toBeVisible();
+  await expect(copyButton(page)).toHaveCount(1);
+  await expect(copyButton(page)).toHaveText('Copy');
+  await expect(copyButton(page)).toHaveAttribute('title', 'Copy the open comments as text for a person or a coding agent');
+  await copyButton(page).click();
+  await expect(page.locator('.an-toast', { hasText: 'Copied 2 comments as text' })).toBeVisible();
+  await page.locator('.an-card', { hasText: 'Text of b' }).getByRole('button', { name: 'Copy this comment as text' }).click();
+  await expect(page.locator('.an-toast', { hasText: 'Copied 1 comment as text' })).toBeVisible();
   const [all, one] = await page.evaluate(() => window.__copied);
   expect(all.match(/^> .*/gm)).toEqual(['> Text of a', '> Text of b']);
   expect(one.match(/^> .*/gm)).toEqual(['> Text of b']);
   expect(one).toContain('### Comment 2 (pin)');
   await page.evaluate(() => { window.Annotate.setStatus('a', 'resolved'); window.Annotate.setStatus('b', 'resolved'); window.Annotate.refresh(); });
-  await page.locator('#__an_foot').getByRole('button', { name: 'Copy for coding agent' }).click();
+  await copyButton(page).click();
   await expect(page.locator('.an-toast', { hasText: 'No open comments to copy' })).toBeVisible();
   expect(await page.evaluate(() => window.__copied.length)).toBe(2);
 });
 
-for (const [name, width, height, most, attributes] of [
-  ['a phone', 390, 664, 145, ''],
-  ['a small phone', 320, 568, 150, ''],
-  ['a phone, with every button there is,', 390, 664, 190, 'data-share-email="a@example.com" data-post-url="/feedback"'],
+for (const [name, width, height, most, names, attributes] of [
+  ['a phone', 390, 664, 145, ['Download', 'Copy', 'Import'], ''],
+  ['a small phone', 320, 568, 150, ['Download', 'Copy', 'Import'], ''],
+  ['a phone, with every button there is,', 390, 664, 190, ['Download', 'Copy', 'Send feedback', 'Share', 'Import'], 'data-share-email="a@example.com" data-post-url="/feedback"'],
 ]) test(`on ${name} the footer shows its buttons in full and leaves room for the comments`, async ({ page }) => {
   await page.setViewportSize({ width, height });
   await open(page, [pin('a', '#title')], { attributes, head: '<meta name="viewport" content="width=device-width,minimum-scale=1">' });
@@ -340,7 +344,7 @@ for (const [name, width, height, most, attributes] of [
   await expect(page.locator('#__an_panel')).toHaveClass(/an-open/);
   const [box, buttons] = await page.locator('#__an_foot').evaluate(foot => [foot, foot.querySelectorAll('button')].map(n => n.nodeType
     ? foot.getBoundingClientRect().toJSON() : Array.from(n, b => ({ name: b.textContent.trim(), ...b.getBoundingClientRect().toJSON() }))));
-  expect(buttons.map(b => b.name)).toContain('Copy for coding agent');
+  expect(buttons.map(b => b.name)).toEqual(names);
   expect(box.height).toBeLessThan(most);
   expect(box.bottom).toBeLessThanOrEqual(height + 0.5);
   for (const b of buttons) {
@@ -358,7 +362,7 @@ test('copying works where the clipboard API is missing, as on a plain http site'
     document.addEventListener('copy', () => window.__copied.push(document.activeElement.value.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd)));
   } });
   await page.evaluate(() => window.Annotate.open());
-  await page.locator('#__an_foot').getByRole('button', { name: 'Copy for coding agent' }).click();
+  await copyButton(page).click();
   await expect(page.locator('.an-toast', { hasText: 'Copied 1 comment' })).toBeVisible();
   expect(await page.evaluate(() => [window.__copied, window.__prompted])).toEqual([[await markdown(page)], undefined]);
   await expect(page.locator('#__an_host textarea[aria-hidden]')).toHaveCount(0);

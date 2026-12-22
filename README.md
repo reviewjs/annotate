@@ -50,8 +50,8 @@ npm install @reviewjs/annotate
 
 Plus: threaded replies, resolve/reopen, search & filter, deep-links to a single
 comment (`#an=<id>`), an "off" mode that collapses to a small launcher, a
-**Download / Copy / Import** round-trip for sharing, and a button that
-[copies the comments for a coding agent](#give-the-comments-to-a-coding-agent).
+**Download / Import** round-trip for sharing, and a **Copy** button that gives
+the comments [as text for a coding agent](#give-the-comments-to-a-coding-agent).
 
 ### Choose what a comment is about
 
@@ -412,16 +412,16 @@ Reviewing a whole site? When other pages have comments too, the footer offers
 on any page of the site and each comment goes back to the page it was made on
 (the project name may differ between the two browsers).
 
-To paste feedback directly into another tool, click **Copy** to copy the same
-complete, import-compatible JSON payload to the clipboard.
+To paste the comments into a message, a ticket or a coding agent instead, click
+**Copy**. It copies the open comments as readable text. Import needs the file.
 
 You can also drive this from code (see the API below).
 
 ### Give the comments to a coding agent
 
-Click **Copy for coding agent** in the comments panel and paste the result into
-Claude Code, Cursor, Copilot or any other agent that can edit your site. Each
-comment also has a button that copies just that one.
+Click **Copy** in the comments panel and paste the result into Claude Code,
+Cursor, Copilot or any other agent that can edit your site. Each comment also
+has a button that copies just that one.
 
 The copied text is Markdown. For each open comment it gives the reviewer's words
 and the element they are about: its tag and attributes, its text, the nearest

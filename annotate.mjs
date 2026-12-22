@@ -125,7 +125,7 @@ const createController = function (host) {
     "Imported {count} ({skipped} skipped) comments across {pages} pages": { one: "Imported {count} ({skipped} skipped) comment across {pages} pages", other: "Imported {count} ({skipped} skipped) comments across {pages} pages" },
     "All pages ({count} comments, {pages} pages)": { one: "All pages ({count} comment, {pages} pages)", other: "All pages ({count} comments, {pages} pages)" },
     "… and {count} more comments in the JSON file.": { one: "… and {count} more comment in the JSON file.", other: "… and {count} more comments in the JSON file." },
-    "Copied {count} comments for your coding agent": { one: "Copied {count} comment for your coding agent", other: "Copied {count} comments for your coding agent" },
+    "Copied {count} comments as text": { one: "Copied {count} comment as text", other: "Copied {count} comments as text" },
     "({count} comments. The full JSON file keeps positions & replies — attach it.)": { one: "({count} comment. The full JSON file keeps positions & replies — attach it.)", other: "({count} comments. The full JSON file keeps positions & replies — attach it.)" },
   };
   var hasOwn = Object.prototype.hasOwnProperty;
@@ -1639,7 +1639,6 @@ const createController = function (host) {
   #__an_foot .an-footrow.an-four .an-fbtn { flex-basis:calc(50% - 4px); }
   #__an_foot .an-fbtn:hover { background: var(--an-surface-2); border-color: var(--an-btn-bg); }
   #__an_foot .an-fbtn svg { width:15px; height:15px; }
-  #__an_foot .an-agentbtn { flex:none; width:100%; }
   #__an_foot .an-sitebtn { width:100%; border:0; background:none; color: var(--an-muted);
     font:600 11.5px var(--an-font); cursor:pointer; display:flex; align-items:center;
     justify-content:center; gap:6px; padding:2px; border-radius:6px; }
@@ -1892,13 +1891,8 @@ const createController = function (host) {
     #__an_colorbtn { width:36px; height:36px; }
     #__an_panel .an-list { -webkit-overflow-scrolling: touch; }
     .an-ph { padding:14px 14px 10px; }
-    /* All buttons share one wrapping row, two to a line where they fit, so
-       that the footer leaves as much room as possible for the comments. */
-    #__an_foot { flex-flow:row wrap; gap:8px; }
-    #__an_foot > * { flex:1 1 100%; }
-    #__an_foot .an-footrow { display:contents; }
-    #__an_foot .an-fbtn { flex:1 1 calc(50% - 4px); }
-    #__an_foot .an-footrow .an-fbtn:last-child, #__an_foot .an-agentbtn { flex-basis:auto; width:auto; }
+    #__an_foot .an-footrow { flex-wrap:wrap; }
+    #__an_foot .an-fbtn { flex-basis:calc(50% - 4px); }
   }
 
   @media (hover: none) and (pointer: coarse) {
@@ -1936,7 +1930,6 @@ const createController = function (host) {
     download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 11l5 5 5-5"/><path d="M5 21h14"/></svg>',
     upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9M7 13l5-5 5 5"/><path d="M5 3h14"/></svg>',
     share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
-    agent: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5M12 19h8"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     wider: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
     narrower: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
@@ -3958,8 +3951,8 @@ const createController = function (host) {
           else { delete historyOpen[c.id]; hbox.classList.remove("an-show"); }
           this.setAttribute("aria-expanded", historyOpen[c.id] ? "true" : "false");
         } }),
-        el("button", { class: "an-mini", html: ICONS.agent, title: tx("Copy this comment for a coding agent"), "aria-label": tx("Copy this comment for a coding agent"), onclick: function (e) {
-          e.stopPropagation(); copyForAgent([c]);
+        el("button", { class: "an-mini", html: ICONS.copy, title: tx("Copy this comment as text"), "aria-label": tx("Copy this comment as text"), onclick: function (e) {
+          e.stopPropagation(); copyComments([c]);
         } }),
         el("button", { class: "an-mini", html: ICONS.link, title: tx("Copy link to this comment"), onclick: function (e) {
           e.stopPropagation(); copyLink(c.id);
@@ -4184,15 +4177,6 @@ const createController = function (host) {
         throw error;
       }).finally(function () { clearTimeout(timeout); submitting = null; postController = null; });
     return submitting;
-  }
-
-  function copyComments() {
-    var payload = buildExportPayload();
-    if (!payload) {
-      toast(tx("No comments on this page to copy"), { kind: "info" });
-      return;
-    }
-    copyText(JSON.stringify(payload, null, 2), tx("Comments copied as JSON"));
   }
 
   // ==========================================================================
@@ -4464,9 +4448,9 @@ const createController = function (host) {
     });
     return list.length ? out.join("\n\n") + "\n" : "";
   }
-  function copyForAgent(comments) {
+  function copyComments(comments) {
     if (!comments.length) { toast(tx("No open comments to copy"), { kind: "info" }); return; }
-    copyText(toMarkdown(comments), tx("Copied {count} comments for your coding agent", { count: comments.length }));
+    copyText(toMarkdown(comments), tx("Copied {count} comments as text", { count: comments.length }));
   }
 
   function pickImportFile() {
@@ -4693,13 +4677,12 @@ const createController = function (host) {
     footEl.appendChild(el("div", { class: "an-footrow" + (canShare ? " an-four" : "") }, [
       // The pulse asks for action; in a synced review there is none to take.
       el("button", { class: "an-fbtn" + (n && !REMOTE ? " an-pulse" : ""), title: tx("Download comments as JSON"), onclick: exportComments }, iconLabel(ICONS.download, tx("<span>Download</span>"))),
-      el("button", { class: "an-fbtn", title: tx("Copy comments as JSON"), "aria-label": tx("Copy comments as JSON"), onclick: copyComments }, iconLabel(ICONS.copy, tx("<span>Copy</span>"))),
+      el("button", { class: "an-fbtn", title: tx("Copy the open comments as text for a person or a coding agent"), "aria-label": tx("Copy the open comments as text for a person or a coding agent"),
+        onclick: function () { copyComments(state.comments.filter(function (c) { return !c.resolved; })); } }, iconLabel(ICONS.copy, tx("<span>Copy</span>"))),
       CFG.postUrl ? el("button", { class: "an-fbtn", text: tx("Send feedback"), onclick: function () { submitAll().catch(function () {}); } }) : null,
       canShare ? el("button", { class: "an-fbtn", title: tx("Send comments to {dest}", { dest: state.share }), onclick: shareComments }, iconLabel(ICONS.share, tx("<span>Share</span>"))) : null,
       el("button", { class: "an-fbtn", onclick: pickImportFile }, iconLabel(ICONS.upload, tx("<span>Import</span>"))),
     ]));
-    footEl.appendChild(el("button", { class: "an-fbtn an-agentbtn", title: tx("Copy the open comments as text that tells a coding agent which elements to change"),
-      onclick: function () { copyForAgent(state.comments.filter(function (c) { return !c.resolved; })); } }, iconLabel(ICONS.agent, tx("<span>Copy for coding agent</span>"))));
     if (!REMOTE) {
       var all = projectComments(), pages = pageCount(all);
       if (all.length > n && pages > 1) footEl.appendChild(el("button", {
