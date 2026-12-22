@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fixed app shell with an inner scroller</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; font-family: sans-serif; }
+    /* A common SPA layout: the root fills the viewport and never scrolls,
+       a header stays on top and the content scrolls inside its own box. */
+    #root { height: 100vh; display: flex; flex-direction: column; }
+    header { height: 64px; flex: none; background: #223; color: #fff; display: flex; align-items: center; padding: 0 16px; }
+    #scroller { flex: 1; overflow: auto; }
+    .row { height: 80px; border-bottom: 1px solid #ddd; padding: 12px 16px; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <header>App header</header>
+    <div id="scroller"><div class="list"></div></div>
+  </div>
+  <script>
+    var list = document.querySelector('.list');
+    for (var i = 1; i <= 40; i++) {
+      var r = document.createElement('div');
+      r.className = 'row';
+      r.textContent = 'Row ' + i;
+      list.appendChild(r);
+    }
+    var script = document.createElement('script');
+    script.src = '/annotate.js';
+    script.dataset.project = 'scroll-shell';
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>
