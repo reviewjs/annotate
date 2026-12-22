@@ -410,7 +410,7 @@
 
       <div class="codepill mt">
         <span class="pmt">&gt;_</span>
-        <code>&lt;script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" defer&gt;&lt;/script&gt;</code>
+        <code>&lt;script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" defer&gt;&lt;/script&gt;</code>
         <button class="copy" data-copy="install">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
           <span>Copy</span>
@@ -548,7 +548,7 @@
         <h2 class="sh">The right amount of tool</h2>
         <p class="section-lead">It lives in the browser and exports JSON. Add a feedback endpoint to receive comments directly, or your own backend to collect every reviewer’s comments in one place.</p>
         <div class="stat-grid">
-          <div class="stat"><div class="v">~40KB</div><div class="l">Minified + gzipped</div></div>
+          <div class="stat"><div class="v">~47KB</div><div class="l">Minified + gzipped</div></div>
           <div class="stat"><div class="v">0</div><div class="l">Dependencies</div></div>
           <div class="stat"><div class="v">1</div><div class="l">Script tag to install</div></div>
           <div class="stat"><div class="v">100%</div><div class="l">Local by default</div></div>
@@ -649,7 +649,7 @@
       <p>Start from the dependency-free <a href="./examples/annotate-server.cjs">reference server</a>. Leave both attributes off and nothing is sent anywhere.</p>
     </div>
     <pre><code>&lt;script
-  src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"
+  src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js"
   data-api="https://reviews.example.com"
   data-review-id="homepage-redesign"
   defer
@@ -758,7 +758,7 @@
 <pre><span class="t-com">&lt;!-- one tag, fully configured --&gt;</span>
 <span class="t-pun">&lt;</span><span class="t-tag">script</span>
   <span class="t-attr">src</span>=<span class="t-str">"https://cdn.jsdelivr.net/npm/
-       @reviewjs/annotate/annotate.js"</span>
+       @reviewjs/annotate/annotate.min.js"</span>
   <span class="t-attr">data-project</span>=<span class="t-str">"marketing-site"</span>
   <span class="t-attr">data-accent</span>=<span class="t-str">"#6d28d9"</span>
   <span class="t-attr">data-theme</span>=<span class="t-str">"auto"</span>
@@ -822,7 +822,7 @@
     <p class="fine">Need a receiver? <a href="./examples/feedback-server.cjs">See the Node sample</a>.</p>
     <div class="codepill">
       <span class="pmt">&gt;_</span>
-      <code id="install-snippet">&lt;script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" defer&gt;&lt;/script&gt;</code>
+      <code id="install-snippet">&lt;script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" defer&gt;&lt;/script&gt;</code>
       <button class="copy accent" data-copy="install">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
         <span>Copy</span>
@@ -859,7 +859,7 @@
     </div>
   </div>
   <div class="foot-bottom">
-    <span>© 2026 annotate.js · MIT licensed · v1.7.0</span>
+    <span>© 2026 annotate.js · MIT licensed · v1.8.0</span>
     <span>Built with vanilla JS · no trackers on this page</span>
   </div>
 </footer>
@@ -874,12 +874,12 @@
   (function(){
     var TAG_O = '<' + 'script';
     var TAG_C = '<' + '/script>';
-    var install = TAG_O + ' src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" defer>' + TAG_C;
+    var install = TAG_O + ' src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" defer>' + TAG_C;
     var endpointInput = document.getElementById('post-endpoint');
     var installCode = document.getElementById('install-snippet');
     endpointInput.addEventListener('input', function () {
       var endpoint = endpointInput.value.trim().replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-      install = TAG_O + ' src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"' +
+      install = TAG_O + ' src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js"' +
         (endpoint ? ' data-post-url="' + endpoint + '"' : '') + ' defer>' + TAG_C;
       installCode.textContent = install;
     });
@@ -896,7 +896,7 @@
         '    window.AnnotateConfig = { project: "my-app", accent: "#6d28d9" };',
         '    const s = document.createElement("script");',
         '    s.id = "annotate-js";',
-        '    s.src = "https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js";',
+        '    s.src = "https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js";',
         '    s.defer = true;',
         '    document.body.appendChild(s);',
         '  }, []);',
@@ -910,7 +910,7 @@
         '',
         'onMounted(() => {',
         '  const s = document.createElement("script");',
-        '  s.src = "https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js";',
+        '  s.src = "https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js";',
         '  s.defer = true;',
         '  document.body.appendChild(s);',
         '});',
@@ -919,7 +919,7 @@
       wordpress: [
         '<!-- Footer scripts (WPCode / Insert Headers & Footers) -->',
         TAG_O,
-        '  src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"',
+        '  src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js"',
         '  data-project="my-wp-site"',
         '  defer',
         '>' + TAG_C

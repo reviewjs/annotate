@@ -25,11 +25,12 @@ interface AnnotateComment {
   color: string;              // validated hex (#rgb, #rrggbb, #rrggbbaa)
   anchor: { exact: string; prefix: string; suffix: string } | null; // highlight only
   geom:
-    | { kind: "rect" | "circle"; selector: string; x: number; y: number; w: number; h: number; vw: number; vh: number }
-    | { kind: "pin"; selector: string; x: number; y: number; vw: number; vh: number }
-    | { kind: "pen"; selector: string; points: [number, number][]; vw: number; vh: number }
+    | { kind: "rect" | "circle"; selector: string; x: number; y: number; w: number; h: number; vw?: number; vh?: number }
+    | { kind: "pin"; selector: string; x: number; y: number; vw?: number; vh?: number }
+    | { kind: "pen"; selector: string; points: [number, number][]; vw?: number; vh?: number }
     | { kind: "block"; selector: string }
     | null;
+  environment?: { browser: string; os: string; vw: number; vh: number } | null; // optional: where it was written, e.g. "Chrome 143", "macOS", window size
   visibility: "shared" | "private";   // "shared" = sent to the review (creator + review authors); private never reaches the wire
   status: "open" | "in_progress" | "resolved" | "wont_fix";   // lifecycle, see §Comment lifecycle
   resolved: boolean;          // derived: status is "resolved" or "wont_fix"; kept for 1.4 clients
@@ -61,7 +62,7 @@ interface FeedbackExport {       // file export and data-post-url body (unchange
   page: string;
   url: string;
   project: string;
-  exportedViewport: { vw: number; vh: number; dpr: number };
+  exportedViewport?: { vw: number; vh: number; dpr: number }; // absent when browser details are left out
   comments: AnnotateComment[];
 }
 ```
@@ -73,6 +74,11 @@ Rules:
 - Numbers must be finite. Coordinates are fractions of the anchor box; the
   server stores them untouched.
 - `page` and `url` are opaque to the server. An author client groups by `page`.
+- `environment` is optional (added in 1.8). The client sends it on create, or
+  `null` when the reviewer left it out; `vw` and `vh` in `geom` are then absent
+  too. A server may store it or drop it. It stores names of at most 60
+  characters, and never refuses a comment because of it. A later `PUT` does not
+  change the stored value.
 - `id` matches `^[A-Za-z0-9_-]{1,128}$`. Reply ids follow the same rule.
 - A v1 record (no `schema`, no `status`) is upgraded on read: `status` is
   `"resolved"` when `resolved` is true, else `"open"`; every other new field

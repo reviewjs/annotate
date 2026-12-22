@@ -10,3 +10,5 @@ dist/
 playwright-report/
 test-results/
 _site/
+annotate.min.js
+annotate.min.js.map

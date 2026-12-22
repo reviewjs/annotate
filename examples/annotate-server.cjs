@@ -104,6 +104,16 @@ function cleanAnchor(type, anchor) {
   return { exact: anchor.exact, prefix: anchor.prefix, suffix: anchor.suffix };
 }
 
+// The browser a comment was written in. Optional and only ever shown to
+// people, so a malformed value is dropped instead of refusing the comment.
+function cleanEnvironment(value) {
+  if (!value || typeof value !== 'object') return null;
+  const name = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim().slice(0, 60) : '');
+  const size = v => (finite(v) && v >= 1 && v < 100000 ? Math.round(v) : 0);
+  const out = { browser: name(value.browser), os: name(value.os), vw: size(value.vw), vh: size(value.vh) };
+  return out.browser || out.os || (out.vw && out.vh) ? out : null;
+}
+
 function cleanAssignee(value) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object' || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80 ||
@@ -137,6 +147,7 @@ function cleanIncoming(body, id) {
     color: body.color,
     anchor: cleanAnchor(body.type, body.anchor),
     geom: cleanGeom(body.type, body.geom),
+    environment: cleanEnvironment(body.environment),
     status: body.status,
     resolved: body.resolved,
     assignee: body.assignee === undefined ? undefined : cleanAssignee(body.assignee),
@@ -370,7 +381,7 @@ function createAnnotateServer(options = {}) {
         const created = {
           schema: 2, id, page: incoming.page, url: incoming.url, type: incoming.type,
           author: reviewer.name, authorId: reviewer.id, text: incoming.text, color: incoming.color,
-          anchor: incoming.anchor, geom: incoming.geom, visibility: 'shared',
+          anchor: incoming.anchor, geom: incoming.geom, environment: incoming.environment, visibility: 'shared',
           status: nextStatus, resolved: CLOSED.has(nextStatus),
           resolvedBy: CLOSED.has(nextStatus) ? reviewer.id : null, resolvedAt: CLOSED.has(nextStatus) ? at : null,
           assignee: isAuthor(review, reviewer) && incoming.assignee || null,

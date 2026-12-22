@@ -9,7 +9,7 @@ Add live comments to any website.
 Add the versioned script before `</body>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate@1.7.0/annotate.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate@1.8.0/annotate.min.js" defer></script>
 ```
 
 Or install the package:
@@ -49,8 +49,18 @@ npm install @reviewjs/annotate
 | ➕ **Section note** | Hover any paragraph/heading for a margin comment button |
 
 Plus: threaded replies, resolve/reopen, search & filter, deep-links to a single
-comment (`#an=<id>`), an "off" mode that collapses to a small launcher, and a
-**Download / Copy / Import** round-trip for sharing.
+comment (`#an=<id>`), an "off" mode that collapses to a small launcher, a
+**Download / Import** round-trip for sharing, and a **Copy** button that gives
+the comments [as text for a coding agent](#give-the-comments-to-a-coding-agent).
+
+### Choose what a comment is about
+
+A comment is attached to one element of the page: the one under a pin, or the
+one a shape is drawn around. While the pin or a drawing tool is active, that
+element is outlined. Press <kbd>↑</kbd> to attach the comment to the element
+around it, and <kbd>↓</kbd> to go back to a smaller one. The comment box names
+the element and has the same two choices as buttons, so this also works on a
+touch screen.
 
 ---
 
@@ -61,16 +71,19 @@ comment (`#an=<id>`), an "off" mode that collapses to a small launcher, and a
 Add this just before `</body>`:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" defer></script>
 ```
 
 That's it — reload the page and the toolbar appears in the bottom-right corner.
 
 > **Pin a version** for production stability:
-> `https://cdn.jsdelivr.net/npm/@reviewjs/annotate@1.7.0/annotate.js`
+> `https://cdn.jsdelivr.net/npm/@reviewjs/annotate@1.8.0/annotate.min.js`
 >
 > unpkg works too:
-> `https://unpkg.com/@reviewjs/annotate@1.7.0/annotate.js`
+> `https://unpkg.com/@reviewjs/annotate@1.8.0/annotate.min.js`
+
+`annotate.min.js` is a compressed copy of `annotate.js`. It does the same and is
+47 KB over the network instead of 74 KB.
 
 ### 2. Self-hosted
 
@@ -80,6 +93,8 @@ Download [`annotate.js`](./annotate.js), drop it next to your HTML and:
 <script src="/annotate.js" defer></script>
 ```
 
+The npm package holds the compressed `annotate.min.js` as well.
+
 ---
 
 ## Configuration
@@ -88,7 +103,7 @@ Configure with `data-` attributes on the script tag — all optional:
 
 ```html
 <script
-  src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"
+  src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js"
   data-project="marketing-site"
   data-accent="#6d28d9"
   data-theme="auto"
@@ -110,11 +125,44 @@ Configure with `data-` attributes on the script tag — all optional:
 | `data-theme` | `auto` | `light`, `dark`, or `auto` (sniffs your page background). |
 | `data-position` | `bottom-right` | `bottom-right` or `bottom-left`. |
 | `data-blocks` | sensible default | CSS selector for "section note" (+) targets. |
+| `data-ignore` | — | CSS selector for [areas that cannot be commented on](#areas-that-cannot-be-commented-on). |
+| `data-browser-info` | `true` | Set to `false` to stop saving the reviewer's [browser details](#browser-details) with each comment. |
 | `data-start-open` | `false` | Set to `true` to show the review toolbar immediately instead of the collapsed Review pill. |
 | `data-note` | — | Author's note to reviewers — what should be reviewed. Shown when they start and atop the comments panel. |
 | `data-spa` | `false` | Watch `pushState`, `replaceState`, and `popstate` for page changes. |
 | `data-post-url` | — | URL that receives an explicit HTTP POST of the current page's export JSON. Adds **Send feedback**. |
 | `data-share-email` | — | Email address or URL template for **Share**. `{page}`, `{count}`, and `{summary}` become URL-encoded values for a prefilled GitHub, GitLab, Jira, or other issue URL. |
+
+### Areas that cannot be commented on
+
+Keep reviewers from commenting on things that are not part of your page, such
+as a chat bubble or a cookie banner. Add `data-annotate-ignore` to the element:
+
+```html
+<div class="cookie-banner" data-annotate-ignore>…</div>
+```
+
+For a widget whose HTML you cannot change, name it on the script tag instead:
+
+```html
+<script src="/annotate.js" data-ignore="#chat-bubble, .cookie-banner" defer></script>
+```
+
+Nothing inside such an area can be highlighted, drawn on or pinned, and its own
+buttons keep working while a review tool is active. Comments that were already
+there stay where they are.
+
+### Browser details
+
+Each comment also saves the reviewer's browser, operating system and window
+size, for example `Chrome 143 · macOS · 1280 × 800`, so that you can reproduce
+what they saw. The comment box shows these details before the comment is posted,
+and the reviewer can press **Leave out**. That choice is remembered in their
+browser. The full user-agent string is never saved.
+
+The details are part of the comment: they are in the exported JSON, and they are
+sent to your backend if you use one. Set `data-browser-info="false"` to save
+none of them.
 
 ### Language
 
@@ -123,7 +171,7 @@ before annotate.js and name it:
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/locales/fr.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" data-locale="fr" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" data-locale="fr" defer></script>
 ```
 
 | Option | Default | Description |
@@ -170,7 +218,7 @@ server is [`examples/annotate-server.cjs`](./examples/annotate-server.cjs).
 You configure the review and issue the invite links yourself.
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js"
         data-api="https://reviews.example.com"
         data-review-id="rvw_…" defer></script>
 ```
@@ -292,7 +340,7 @@ For a static Vue page, the classic `<script>` tag also works in `index.html`.
 or *Insert Headers and Footers*) and paste this into the **footer** box:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" data-project="my-wp-site" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" data-project="my-wp-site" defer></script>
 ```
 
 **Option B — theme code.** Add to your theme's `functions.php`:
@@ -301,9 +349,9 @@ or *Insert Headers and Footers*) and paste this into the **footer** box:
 function reviewjs_enqueue() {
   wp_enqueue_script(
     'reviewjs',
-    'https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js',
+    'https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js',
     array(),
-    '1.7.0',
+    '1.8.0',
     true // load in footer
   );
 }
@@ -335,7 +383,7 @@ In `angular.json`, add to the `"scripts"` array:
 
 ```json
 "scripts": [
-  "https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js"
+  "https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js"
 ]
 ```
 
@@ -344,7 +392,7 @@ In `angular.json`, add to the `"scripts"` array:
 Paste before `</body>` (or into the platform's "custom code / footer" field):
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@reviewjs/annotate/annotate.min.js" defer></script>
 ```
 
 ---
@@ -364,10 +412,40 @@ Reviewing a whole site? When other pages have comments too, the footer offers
 on any page of the site and each comment goes back to the page it was made on
 (the project name may differ between the two browsers).
 
-To paste feedback directly into another tool, click **Copy** to copy the same
-complete, import-compatible JSON payload to the clipboard.
+To paste the comments into a message, a ticket or a coding agent instead, click
+**Copy**. It copies the open comments as readable text. Import needs the file.
 
 You can also drive this from code (see the API below).
+
+### Give the comments to a coding agent
+
+Click **Copy** in the comments panel and paste the result into Claude Code,
+Cursor, Copilot or any other agent that can edit your site. Each comment also
+has a button that copies just that one.
+
+The copied text is Markdown. For each open comment it gives the reviewer's words
+and the element they are about: its tag and attributes, its text, the nearest
+heading, and its number when several elements look the same.
+
+```md
+### Comment 1 (pin)
+
+> Say "Start free trial" instead.
+
+- Element: `<a class="btn" href="#buy">`, text `Buy now`
+- Which one: number 2 of 3 that look like this, counted from the start of the page
+- Part of: `<div class="card">`, text `Team For five people. Buy now`
+- Nearest heading: `Team`
+- Selector: `#plans > div:nth-of-type(2) > div:nth-of-type(2) > a:nth-of-type(1)`
+- Seen in: Chrome 149 · macOS · 1280 × 800
+- From: Sam Lee, 2026-12-22 12:00 UTC
+```
+
+Copy it with the reviewed page open: the elements are looked up in the page as
+it is at that moment.
+
+> **Read the comments before you paste them.** Reviewers wrote that text, and an
+> agent that can change files may act on whatever it says.
 
 ### Send feedback to your server
 
@@ -429,6 +507,8 @@ Annotate.comments();          // → array of comment objects for this page
 Annotate.focus(id);           // scroll to & highlight a comment
 Annotate.export();            // trigger the JSON download for this page
 Annotate.export({ scope: "site" }); // one file with every page's comments
+Annotate.toMarkdown();        // → the open comments as text for a coding agent ("" when there are none)
+Annotate.toMarkdown([comment]); // → only these comments, open or not
 Annotate.import();            // open the file picker
 await Annotate.submit();      // POST the JSON export to postUrl
 Annotate.refresh();           // manually re-read the current page when spa is off
@@ -436,7 +516,7 @@ Annotate.destroy();           // remove UI, observers, and event listeners
 Annotate.init({ spa: true });  // start again with programmatic settings
 Annotate.clear();             // delete all comments on this page (local)
 Annotate.toast("Saved!");     // show a toast
-Annotate.version;             // "1.7.0"
+Annotate.version;             // "1.8.0"
 ```
 
 ### Comment shape
@@ -452,6 +532,7 @@ Annotate.version;             // "1.7.0"
   "color": "#f59e0b",
   "anchor": { "exact": "…", "prefix": "…", "suffix": "…" },
   "geom": null,
+  "environment": { "browser": "Chrome 143", "os": "macOS", "vw": 1280, "vh": 800 },
   "resolved": false,
   "replies": [],
   "createdAt": "2026-06-16T10:00:00.000Z",

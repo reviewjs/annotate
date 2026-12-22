@@ -8,6 +8,16 @@ export interface AnnotateConfig {
   theme?: 'auto' | 'light' | 'dark';
   position?: 'bottom-right' | 'bottom-left';
   blocks?: string;
+  /**
+   * CSS selector for areas that cannot be commented on, next to every element
+   * with data-annotate-ignore. The page keeps its own clicks there.
+   */
+  ignore?: string;
+  /**
+   * Save the reviewer's browser, system and window size with each comment.
+   * Shown to the reviewer first, who can leave it out. Default true.
+   */
+  browserInfo?: boolean;
   startOpen?: boolean;
   note?: string;
   /** Email address or issue URL template. {page}, {count}, {summary} are URL encoded. */
@@ -77,6 +87,8 @@ export interface ResolvedAnnotateConfig {
   theme: 'auto' | 'light' | 'dark';
   position: 'bottom-right' | 'bottom-left';
   blocks: string;
+  ignore: string;
+  browserInfo: boolean;
   startOpen: boolean;
   note: string;
   share: string;
@@ -113,6 +125,15 @@ export interface AnnotateReply {
   editedAt: string | null;
 }
 
+/** Where a comment was written, for example "Chrome 143", "macOS", 1280 × 800. "" or 0 when unknown. */
+export interface AnnotateEnvironment {
+  browser: string;
+  os: string;
+  /** Window size in CSS pixels. */
+  vw: number;
+  vh: number;
+}
+
 /** Record schema v2 (docs/backlog/wire-protocol.md). */
 export interface AnnotateComment {
   schema: 2;
@@ -126,6 +147,8 @@ export interface AnnotateComment {
   color: string;
   anchor: { exact: string; prefix: string; suffix: string } | null;
   geom: AnnotateGeom | null;
+  /** Null when the reviewer left it out; absent on records from before 1.8. */
+  environment?: AnnotateEnvironment | null;
   visibility: 'shared' | 'private';
   status: AnnotateStatus;
   /** Derived: true when status is "resolved" or "wont_fix". */
@@ -153,7 +176,8 @@ export interface FeedbackExport {
   page: string;
   url: string;
   project: string;
-  exportedViewport: { vw: number; vh: number; dpr: number };
+  /** Absent when the browser details are left out. */
+  exportedViewport?: { vw: number; vh: number; dpr: number };
   /** "site" when the file holds every page of the project; absent for a page export. */
   scope?: 'site';
   comments: AnnotateComment[];
@@ -187,6 +211,12 @@ export interface AnnotateAPI {
   setStatus(id: string, status: AnnotateStatus): AnnotateComment | null;
   /** Assigns a comment to someone, or clears the assignee with null. Review authors only; the backend rejects a reviewer's change. */
   assign(id: string, assignee: AnnotateAssignee | null): AnnotateComment | null;
+  /**
+   * Comments as Markdown for a coding agent: each with its element's tag, text,
+   * nearest heading and selector, read from the page as it is now. Without an
+   * argument, this page's open comments; "" when there are none.
+   */
+  toMarkdown(comments?: AnnotateComment[]): string;
   /** Remote sync status; "local" when no backend is configured. */
   syncState(): AnnotateSyncState;
   /** Local mode: removes this page's comments. With api: removes only your own. */

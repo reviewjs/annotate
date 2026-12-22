@@ -80,7 +80,7 @@ async function dispatchPointerStroke(page, startX, startY, endX, endY, steps = 1
 test.beforeEach(async ({ page }) => {
   // Keep legacy white-box coverage while ensuring the published script has
   // no test hooks. The fixture injects them only into this browser response.
-  await page.route('**/annotate.js', async route => {
+  await page.route(/\/annotate(\.min)?\.js$/, async route => {
     // Exercise the checkout even when an example uses the production CDN URL.
     const response = await route.fetch({ url: 'http://localhost:4200/annotate.js' });
     const source = await response.text();
@@ -104,6 +104,12 @@ test.beforeEach(async ({ page }) => {
     });`;
     await route.fulfill({ response, body: source.replace(marker, hooks) });
   });
+  // Playwright scrolls the page when it retries a click on something that is
+  // still animating in. The demo page scrolls smoothly, so the button would
+  // move away during the click.
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+    document.documentElement.style.scrollBehavior = 'auto';
+  }));
   await page.goto('/');
   await clearStorage(page);
   await page.reload();
@@ -642,40 +648,32 @@ test.describe('Export / Import', () => {
     expect(download.suggestedFilename()).toMatch(/^annotate-.*\.json$/);
   });
 
-  test('copy button copies the complete export JSON', async ({ page }) => {
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: { writeText: async text => { window.__copiedComments = text; } },
-      });
-    });
-
-    const button = page.locator('#__an_foot button', { hasText: 'Copy' });
-    await expect(button).toHaveAttribute('title', 'Copy comments as JSON');
-    await expect(button).toHaveAttribute('aria-label', 'Copy comments as JSON');
-    await button.click();
-
-    const copied = await page.evaluate(() => ({
-      payload: JSON.parse(window.__copiedComments),
+  test('download button saves the complete export JSON', async ({ page }) => {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#__an_foot .an-footrow button', { hasText: 'Download' }).click(),
+    ]);
+    const payload = JSON.parse(await require('node:fs/promises').readFile(await download.path(), 'utf8'));
+    const now = await page.evaluate(() => ({
       comments: window.Annotate.comments(),
       version: window.Annotate.version,
       project: window.Annotate.config.project,
       url: location.href,
     }));
-    expect(copied.payload).toMatchObject({
-      annotate: copied.version,
+    expect(payload).toMatchObject({
+      annotate: now.version,
       kind: 'annotate-export',
-      page: copied.comments[0].page,
-      url: copied.url,
-      project: copied.project,
-      comments: copied.comments,
+      page: now.comments[0].page,
+      url: now.url,
+      project: now.project,
+      comments: now.comments,
     });
-    expect(copied.payload.exportedViewport).toEqual(expect.objectContaining({
+    expect(payload.exportedViewport).toEqual(expect.objectContaining({
       vw: expect.any(Number),
       vh: expect.any(Number),
       dpr: expect.any(Number),
     }));
-    expect(Date.parse(copied.payload.exportedAt)).not.toBeNaN();
+    expect(Date.parse(payload.exportedAt)).not.toBeNaN();
   });
 
   test('import JSON file merges comments', async ({ page }) => {
@@ -1055,7 +1053,7 @@ test.describe('Theme', () => {
 test.describe('Public API (window.Annotate)', () => {
   test('exposes version', async ({ page }) => {
     const version = await page.evaluate(() => window.Annotate.version);
-    expect(version).toBe('1.7.0');
+    expect(version).toBe('1.8.0');
   });
 
   test('open() / close() control the panel', async ({ page }) => {
@@ -1330,6 +1328,8 @@ test.describe('Startup bubble & author config', () => {
 
   test('share-enabled desktop footer keeps every control inside the row', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
+    // WebKit measures each element at its own moment while the panel slides in.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.evaluate(() => window.Annotate.open());
 
     const footRow = page.locator('#__an_foot .an-footrow');
@@ -2154,6 +2154,7 @@ test.describe('Click after a tool press', () => {
         isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y,
       }));
     }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    await expect(page.locator('#__an_compose textarea')).toBeFocused();   // it takes the focus a moment later
     await page.locator('#t-link').focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#navigated');
@@ -2350,6 +2351,7 @@ test.describe('Precise anchor element', () => {
     await expect.poll(async () => {
       const para = await page.locator('.hero-sub').boundingBox();
       const drawn = await page.locator('#__an_overlay rect').first().boundingBox();
+      if (!drawn) return false;   // read while it was being redrawn
       // the stroke width adds a little around the shape
       return Math.abs((drawn.x - para.x) - (from.x - box.x)) < 4 &&
         Math.abs((drawn.y - para.y) - (from.y - box.y)) < 4 &&
@@ -2371,6 +2373,11 @@ test.describe('Precise anchor element', () => {
     await page.keyboard.press('p');
     await page.locator('.spa-card').click();
     await post(page, 'Pin on SPA card');
+    expect(await lastAnchorIs(page, '.spa-card')).toBe(true);
+    await page.evaluate(() => window.Annotate.close());   // on a phone the panel covers the section
+    await page.keyboard.press('p');
+    await page.locator('section.spa-sec').click({ position: { x: 6, y: 6 } }); // the space around the card
+    await post(page, 'Pin on SPA section');
     expect(await lastAnchorIs(page, 'section.spa-sec')).toBe(true);
   });
 

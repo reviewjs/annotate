@@ -279,6 +279,32 @@ test('validation: unknown keys dropped, __ keys and bad values rejected, private
   assert.equal((await json(huge)).error, 'too_large');
 });
 
+test('browser details are optional: stored as sent or dropped, never a reason to refuse', async () => {
+  const { token } = await session(INVITES.a);
+  const environment = { browser: 'Firefox 140', os: 'Windows', vw: 1280, vh: 720 };
+  const id = newId();
+  let response = await put(token, comment(id, { environment }));
+  assert.equal(response.status, 201);
+  const { comment: stored } = await json(response);
+  const keeps = !!stored.environment;
+  if (keeps) assert.deepEqual(stored.environment, environment);
+
+  // The first value stays: an edit from another browser does not replace it.
+  response = await put(token, comment(id, { text: 'Edited', updatedAt: stored.updatedAt, environment: { browser: 'Chrome 143', os: 'Android', vw: 390, vh: 700 } }));
+  assert.equal(response.status, 200);
+  if (keeps) assert.deepEqual((await json(response)).comment.environment, environment);
+
+  for (const bad of [null, 'Firefox', 7, [], { browser: 5, vw: -1 }, { browser: 'x'.repeat(9000), os: 'a\nb', vw: 1e9, vh: 0.2, extra: 'dropped' }]) {
+    response = await put(token, comment(newId(), { environment: bad }));
+    assert.equal(response.status, 201, JSON.stringify(bad).slice(0, 60));
+    const saved = (await json(response)).comment.environment;
+    if (!saved) continue;
+    assert.deepEqual(Object.keys(saved).sort(), ['browser', 'os', 'vh', 'vw']);
+    assert.ok(saved.browser.length <= 60 && !/[\n\r]/.test(saved.os));
+    assert.ok([saved.vw, saved.vh].every(n => Number.isInteger(n) && n >= 0 && n < 100000));
+  }
+});
+
 test('a 10,000-point pen stroke fits the body cap', async () => {
   const alice = await session(INVITES.a);
   const points = Array.from({ length: 10000 }, (_, i) => [Math.round(i / 10000 * 1e4) / 1e4, 0.5]);
