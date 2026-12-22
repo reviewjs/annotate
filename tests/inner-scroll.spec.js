@@ -223,6 +223,20 @@ test('the tab of a section note does not cover what is beside the list', async (
   expect(found.outside).toBe(0);
 });
 
+test('the tab of a section note does not cover the scrollbar of the list', async ({ page }) => {
+  // Test browsers may hide scrollbars. A border takes up the same room at the edge.
+  const edge = await page.evaluate(() => {
+    const list = document.querySelector('#scroller');
+    list.style.borderRight = '16px solid #999';
+    return list.getBoundingClientRect().left + list.clientWidth;
+  });
+  await saved(page, 'block', { selector: '.list > div:nth-of-type(2)' });
+  await closePanel(page);
+  const found = await tab(page, '#scroller');
+  expect(found.inside).toBeGreaterThan(0);
+  expect(found.right).toBeLessThanOrEqual(edge);
+});
+
 test('the tab of a note on a wide table stays beside the part in view', async ({ page }) => {
   await normalPage(page, TABLE + '<div style="height:2400px"></div>');
   const width = await page.evaluate(() => document.documentElement.scrollWidth);

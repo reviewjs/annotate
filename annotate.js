@@ -2395,12 +2395,16 @@
 
   // The part of a viewport rectangle next to `node` that is still in view
   // inside the scroll containers around it, or null when it has scrolled away.
+  // A container's borders and scrollbars are not part of its view.
   function clipToScrollers(node, r) {
     var left = r.left, top = r.top, right = left + r.width, bottom = top + r.height;
     for (var sp = scrollParent(node); sp; sp = scrollParent(sp)) {
       var s = sp.getBoundingClientRect();
-      left = Math.max(left, s.left); top = Math.max(top, s.top);
-      right = Math.min(right, s.right); bottom = Math.min(bottom, s.bottom);
+      // client* sizes leave out how much a CSS transform scales the container.
+      var kx = s.width / sp.offsetWidth || 1, ky = s.height / sp.offsetHeight || 1;
+      var x = s.left + sp.clientLeft * kx, y = s.top + sp.clientTop * ky;
+      left = Math.max(left, x); top = Math.max(top, y);
+      right = Math.min(right, x + sp.clientWidth * kx); bottom = Math.min(bottom, y + sp.clientHeight * ky);
       if (right <= left || bottom <= top) return null;
     }
     return { left: left, top: top, width: right - left, height: bottom - top };
