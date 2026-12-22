@@ -75,3 +75,89 @@ test('focusing a comment scrolls the inner container to it', async ({ page }) =>
   await expect.poll(() => page.evaluate(() => document.querySelector('#scroller').scrollTop)).toBeLessThan(400);
   await expect(page.locator('.an-pin')).toHaveCount(1);
 });
+
+test('a pin dropped between two rows stays where it was dropped', async ({ page }) => {
+  // Rows directly inside the scroller, with gaps: a press in a gap lands on
+  // the scroller itself, which is not a usable anchor.
+  await page.evaluate(() => {
+    const scroller = document.querySelector('#scroller');
+    scroller.replaceChildren(...[...document.querySelectorAll('.row')]);
+    document.querySelectorAll('.row').forEach(row => { row.style.margin = '24px 0'; });
+  });
+  const gap = await page.evaluate(() => {
+    const a = document.querySelectorAll('.row')[3].getBoundingClientRect(), b = document.querySelectorAll('.row')[4].getBoundingClientRect();
+    return { x: a.left + 300, y: (a.bottom + b.top) / 2 };
+  });
+  await page.keyboard.press('p');
+  await page.mouse.click(gap.x, gap.y);
+  const composer = page.locator('#__an_compose');
+  await composer.locator('textarea').fill('In the gap');
+  await composer.locator('.an-primary').click();
+  const pin = await page.locator('.an-pin').evaluate(node => ({ x: parseFloat(node.style.left), y: parseFloat(node.style.top) }));
+  // On a phone that shows the page zoomed out, one screen pixel is 2.5 here.
+  expect(Math.abs(pin.x - gap.x)).toBeLessThan(3);
+  expect(Math.abs(pin.y - gap.y)).toBeLessThan(3);
+});
+
+async function highlightRow(page, n, text) {
+  await page.evaluate((n) => {
+    const row = [...document.querySelectorAll('.row')].find(r => r.textContent === 'Row ' + n);
+    const range = document.createRange();
+    range.selectNodeContents(row);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+  }, n);
+  const composer = page.locator('#__an_compose');
+  await expect(composer).toHaveClass(/an-show/);
+  await composer.locator('textarea').fill(text);
+  await composer.locator('.an-primary').click();
+  return page.evaluate(() => window.Annotate.comments().at(-1).id);
+}
+
+test('a highlight scrolled out of its container is not drawn over the header, and comes back', async ({ page }) => {
+  await highlightRow(page, 2, 'Highlight on row 2');
+  await expect(page.locator('.an-highlight')).toHaveCount(1);
+  await page.evaluate(() => { document.querySelector('#scroller').scrollTop = 1200; });
+  await expect(page.locator('.an-highlight')).toHaveCount(0);
+  await page.evaluate(() => { document.querySelector('#scroller').scrollTop = 0; });
+  await expect(page.locator('.an-highlight')).toHaveCount(1);
+});
+
+test('focusing a highlight scrolls the inner container to it', async ({ page }) => {
+  const id = await highlightRow(page, 30, 'Highlight on row 30');
+  await page.evaluate(() => { document.querySelector('#scroller').scrollTop = 0; });
+  const inView = () => page.evaluate(() => {
+    const row = [...document.querySelectorAll('.row')].find(r => r.textContent === 'Row 30').getBoundingClientRect();
+    const box = document.querySelector('#scroller').getBoundingClientRect();
+    return row.top >= box.top && row.bottom <= box.bottom;
+  });
+  expect(await inView()).toBe(false);
+  await page.evaluate((id) => window.Annotate.focus(id), id);
+  await expect.poll(inView).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('focusing a comment inside a sideways-scrolling table still scrolls the page', async ({ page }) => {
+  // The table's wrapper scrolls left and right only; the window scrolls up and down.
+  await page.evaluate(() => {
+    document.querySelector('style:not([id])').remove();
+    document.documentElement.style.cssText = document.body.style.cssText = 'height:auto;overflow:visible';
+    document.querySelector('#root').outerHTML = '<main><div style="height:2400px"></div>' +
+      '<div id="wrap" style="overflow-x:auto;width:500px"><table style="width:1500px"><tr><td>Plan</td><td>Price</td></tr></table></div>' +
+      '<div style="height:2400px"></div></main>';
+  });
+  const id = await page.evaluate(() => {
+    localStorage.setItem('annotate:scroll-shell', JSON.stringify({ comments: [{
+      id: 'table-pin', type: 'pin', author: 'T', text: 'Wrong price', color: '#f59e0b', page: 'scroll-shell:' + location.pathname,
+      geom: { kind: 'pin', selector: '#wrap > table', x: 0.05, y: 0.5 }, resolved: false, replies: [],
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    }] }));
+    window.Annotate.refresh();
+    return 'table-pin';
+  });
+  await page.evaluate((id) => window.Annotate.focus(id), id);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1800);
+  await expect(page.locator('.an-pin')).toBeInViewport();
+});

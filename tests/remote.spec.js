@@ -97,6 +97,52 @@ test('invite link: token is persisted and stripped, identity comes from the serv
   expect(Object.keys(stored).some(k => k.startsWith('__'))).toBe(false);
 });
 
+const windowSize = page => page.evaluate(() => ({ vw: innerWidth, vh: innerHeight }));
+
+test('browser details are sent with a comment and shown to the review author', async ({ page, browser }) => {
+  const route = fixturePath();
+  await openReview(page, route, { invite: 'inv_alice' });
+  await waitForAuth(page);
+  await addPin(page, 'Cut off on my screen');
+  const [stored] = await waitForServer(route, list => list.length === 1);
+  const { vw, vh } = await windowSize(page);
+  expect(stored.environment).toMatchObject({ vw, vh });
+  expect(stored.environment.browser).toMatch(/^(Chrome|Firefox|Safari) \d/);
+
+  const context = await browser.newContext({ viewport: { width: 1000, height: 600 } });
+  const author = await context.newPage();
+  await openReview(author, route, { invite: 'inv_owner' });
+  await waitForAuth(author);
+  await author.locator('.an-card', { hasText: 'Cut off on my screen' }).click();
+  await expect(author.locator('.an-env')).toContainText(stored.environment.browser);
+  await expect(author.locator('.an-env')).toContainText(`${vw} × ${vh}`);
+  await context.close();
+});
+
+test('a server that does not know browser details gets each comment once, without a conflict', async ({ page }) => {
+  const route = fixturePath(), puts = [];
+  await page.route(api + '/**/comments/*', async r => {
+    if (r.request().method() !== 'PUT') return r.continue();
+    const { environment, ...known } = r.request().postDataJSON();
+    puts.push(environment);
+    const response = await r.fetch({ postData: known });
+    const body = await response.json();
+    if (body.comment) delete body.comment.environment;
+    await r.fulfill({ response, json: body });
+  });
+  await openReview(page, route, { invite: 'inv_alice' });
+  await waitForAuth(page);
+  await addPin(page, 'Old server');
+  await waitForServer(route, list => list.length === 1);
+  await expect(page.locator('#__an_syncnote')).toHaveAttribute('data-state', 'idle');
+  await page.evaluate(() => window.Annotate.refresh());
+  await page.waitForTimeout(700); // longer than one poll
+  expect(puts).toHaveLength(1);
+  expect(puts[0]).toMatchObject(await windowSize(page));
+  await expect(page.locator('.an-card', { hasText: 'Old server' })).toHaveCount(1);
+  await expect(page.locator('.an-toast', { hasText: 'rejected' })).toHaveCount(0);
+});
+
 test('commenting before the invite exchange returns waits for it instead of asking for a name', async ({ page }) => {
   const route = fixturePath();
   // Hold the session exchange so the reviewer posts before their name is known.

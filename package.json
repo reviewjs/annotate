@@ -1,6 +1,6 @@
 {
   "name": "@reviewjs/annotate",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "A drop-in visual review and annotation layer for any website. Store comments locally, export JSON, or send feedback to your own endpoint.",
   "main": "annotate.js",
   "module": "annotate.mjs",
@@ -21,6 +21,10 @@
       "types": "./annotate.d.cts",
       "default": "./annotate.js"
     },
+    "./annotate.min.js": {
+      "types": "./annotate.d.cts",
+      "default": "./annotate.min.js"
+    },
     "./annotate.mjs": {
       "types": "./annotate.d.mts",
       "default": "./annotate.mjs"
@@ -28,10 +32,12 @@
     "./locales/*": "./locales/*",
     "./package.json": "./package.json"
   },
-  "unpkg": "annotate.js",
-  "jsdelivr": "annotate.js",
+  "unpkg": "annotate.min.js",
+  "jsdelivr": "annotate.min.js",
   "files": [
     "annotate.js",
+    "annotate.min.js",
+    "annotate.min.js.map",
     "annotate.mjs",
     "annotate.d.ts",
     "annotate.d.mts",
@@ -44,12 +50,13 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:min": "node scripts/minify.mjs",
     "start": "npx serve . --listen 4200 --no-clipboard",
     "demo": "npx serve . --listen 4200 --no-clipboard",
     "pages:build": "npm run build && rm -rf _site && mkdir -p _site && cp index.html annotate.js annotate.mjs annotate.d.ts annotate.d.mts annotate.d.cts logo.png og-image.png demo.gif .nojekyll CNAME LICENSE README.md package.json _site/ && cp -R examples _site/examples && cp -R locales _site/locales",
     "deploy:pages": "npm run pages:build",
     "version": "node scripts/set-version.mjs && npm run build && git add -A",
-    "prepack": "npm run build",
+    "prepack": "npm run build && npm run build:min",
     "publish:npm": "npm publish --access public",
     "test:server": "node --test scripts/tests/feedback-server.test.cjs scripts/tests/annotate-server.test.cjs scripts/tests/locales.test.cjs",
     "test": "playwright test",
@@ -84,6 +91,7 @@
   "author": "Akash Goswami",
   "devDependencies": {
     "@playwright/test": "^1.61.0",
+    "esbuild": "0.28.2",
     "serve": "^14.2.6"
   }
 }
