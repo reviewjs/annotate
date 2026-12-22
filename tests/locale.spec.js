@@ -200,4 +200,31 @@ test.describe('Locale', () => {
     await expect(page2.locator('#__an_launch span')).toHaveText('Ahoy (1)');
     await page2.close();
   });
+
+  test('ES module init switches cleanly between locales across destroy/reinit', async ({ page }) => {
+    await page.route('**/__esm_locale', route => route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html><head><title>ESM Locale</title><script src="/locales/fr.js"></script></head><body><main><h1 id="t">Bonjour</h1></main></body></html>',
+    }));
+    await page.goto('/__esm_locale');
+    const result = await page.evaluate(async () => {
+      const mod = await import('/annotate.mjs');
+      mod.init({ project: 'esm-locale', locale: 'fr' });
+      const frLocale = mod.default.config.locale;
+      const frLaunch = document.querySelector('#__an_launch span')?.textContent;
+      mod.destroy();
+      mod.init({ project: 'esm-locale', locale: 'en' });
+      const enLocale = mod.default.config.locale;
+      const enLaunch = document.querySelector('#__an_launch span')?.textContent;
+      mod.destroy();
+      return { frLocale, frLaunch, enLocale, enLaunch, hostCount: document.querySelectorAll('#__an_host').length };
+    });
+    expect(result).toEqual({
+      frLocale: 'fr',
+      frLaunch: 'Annoter',
+      enLocale: 'en',
+      enLaunch: 'Review',
+      hostCount: 0,
+    });
+  });
 });

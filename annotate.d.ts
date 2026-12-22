@@ -87,6 +87,7 @@ export interface ResolvedAnnotateConfig {
   pollInterval: number;
   pageWatch: boolean;
   credentials: 'omit' | 'same-origin' | 'include';
+  locale: string;
 }
 
 export type AnnotateStatus = 'open' | 'in_progress' | 'resolved' | 'wont_fix';
@@ -206,5 +207,6 @@ declare global {
   interface Window {
     Annotate?: AnnotateAPI;
     AnnotateConfig?: AnnotateConfig;
+    AnnotateLocales?: Record<string, Record<string, AnnotateMessage>>;
   }
 }
