@@ -2197,13 +2197,16 @@
     ensureHost().appendChild(pinLayer);
     sizeOverlay();
   }
+  // The layer covers the whole page, also the part out of view. Its last size
+  // must not count as part of the page, or the page could never get smaller.
+  // Where the page fits its window, the layer follows the window by itself.
+  var pageWidth = 0;
   function sizeOverlay() {
-    var w = Math.max(document.documentElement.scrollWidth, window.innerWidth);
-    var h = Math.max(document.documentElement.scrollHeight, window.innerHeight);
-    overlay.setAttribute("width", w);
-    overlay.setAttribute("height", h);
-    overlay.style.width = w + "px";
-    overlay.style.height = h + "px";
+    overlay.style.width = overlay.style.height = "100%";
+    var page = document.scrollingElement || document.documentElement, height = page.scrollHeight;
+    pageWidth = page.scrollWidth;
+    if (pageWidth > page.clientWidth) overlay.style.width = pageWidth + "px";
+    if (height > page.clientHeight) overlay.style.height = height + "px";
   }
 
   function docBox(elm) {
@@ -2432,10 +2435,10 @@
     // The tab sits beside the top of the section and is 24px high. It stays
     // inside the containers that scroll the section: `row` is the part of its
     // strip, from the section's left edge to the right, that they leave in view.
-    var top = box.y + 2, docW = Math.max(document.documentElement.scrollWidth, window.innerWidth);
-    var row = clipToScrollers(anchorEl, { left: box.x - window.scrollX, top: top - window.scrollY, width: box.w + docW, height: 24 });
+    var top = box.y + 2;
+    var row = clipToScrollers(anchorEl, { left: box.x - window.scrollX, top: top - window.scrollY, width: box.w + pageWidth, height: 24 });
     if (!row) return;
-    var start = row.left + window.scrollX, end = Math.min(start + row.width, docW);
+    var start = row.left + window.scrollX, end = Math.min(start + row.width, pageWidth);
     var right = Math.min(box.x + box.w, end);
     if (right <= start) return; // scrolled away sideways
     var idx = state.comments.indexOf(c) + 1;
@@ -2665,10 +2668,12 @@
     targetBox.style.top = (box.top + window.scrollY) + "px";
     targetBox.style.width = box.width + "px";
     targetBox.style.height = box.height + "px";
-    // The label sits above the box, or inside it when there is no room above.
+    // The label sits above the box, or inside it when there is no room above,
+    // and never past the side of the window, which would make the page wider.
     var label = targetBox.firstChild;
     label.textContent = elementName(node);
-    label.style.left = Math.max(-2, 4 - box.left) + "px";
+    var most = document.documentElement.clientWidth - box.left - label.offsetWidth - 6;
+    label.style.left = Math.max(4 - box.left, Math.min(-2, most)) + "px";
     label.style.top = (box.top >= 22 ? -22 : Math.max(2, 4 - box.top)) + "px";
   }
   function aimAt(node, x, y) {
@@ -2879,8 +2884,15 @@
     }
     composer.style.left = (px + window.scrollX) + "px";
     composer.style.top = (py + window.scrollY) + "px";
+    keepComposerInside();
     renderAll();   // with the draft, and with what moved while a shape was drawn
     setTimeout(function () { ta.focus(); }, 30);
+  }
+  // The comment box does not stick out of the window, where it would make the
+  // page wider: not over a scrollbar, nor after the window got narrower.
+  function keepComposerInside() {
+    var most = window.scrollX + Math.max(8, document.documentElement.clientWidth - composer.offsetWidth - 8);
+    if (parseFloat(composer.style.left) > most) composer.style.left = most + "px";
   }
   // Names the element the comment is attached to, with a button to move to the
   // element around it and one to move back in.
@@ -2996,6 +3008,7 @@
     drawDraft();
     swallowClick = false;
     if (composer) composer.classList.remove("an-show");
+    sizeOverlay();   // the comment box may have made the page larger
     if (!keepTool) setTool("cursor");
   }
   function commitDraft(draft) {
@@ -3499,7 +3512,10 @@
     });
 
     var rt;
-    listen(window, "resize", function () { clearTimeout(rt); rt = setTimeout(renderAll, 150); });
+    listen(window, "resize", function () {
+      clearTimeout(rt);
+      rt = setTimeout(function () { if (pendingDraft) keepComposerInside(); renderAll(); }, 150);
+    });
     // Keep tabs in sync: reload annotations when another tab writes to storage
     listen(window, "storage", function (e) {
       if (e.key === STORE_KEY) backgroundLoad();
