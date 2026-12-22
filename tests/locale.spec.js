@@ -2,6 +2,11 @@
 const { test, expect } = require('@playwright/test');
 
 async function freshPage(page, url) {
+  // The demo page scrolls smoothly: a button would move away during a click
+  // that Playwright retries, see annotate.spec.js.
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+    document.documentElement.style.scrollBehavior = 'auto';
+  }));
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.evaluate(() => localStorage.setItem('an-author', 'Test User'));
@@ -10,7 +15,8 @@ async function freshPage(page, url) {
 }
 
 async function pinComment(page, selector, text) {
-  await page.evaluate(() => window.Annotate.open());
+  // Review mode without the panel, which covers most of the page on a phone.
+  await page.evaluate(() => { window.Annotate.open(); window.Annotate.close(); });
   await page.keyboard.press('p');
   await page.locator(selector).click();
   const composer = page.locator('#__an_compose');

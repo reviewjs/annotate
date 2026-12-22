@@ -2382,6 +2382,7 @@ test.describe('Precise anchor element', () => {
     await page.locator('.spa-card').click();
     await post(page, 'Pin on SPA card');
     expect(await lastAnchorIs(page, '.spa-card')).toBe(true);
+    await page.evaluate(() => window.Annotate.close());   // on a phone the panel covers the section
     await page.keyboard.press('p');
     await page.locator('section.spa-sec').click({ position: { x: 6, y: 6 } }); // the space around the card
     await post(page, 'Pin on SPA section');
