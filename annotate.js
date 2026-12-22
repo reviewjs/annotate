@@ -167,49 +167,73 @@
     "… and {count} more comments in the JSON file.": { one: "… and {count} more comment in the JSON file.", other: "… and {count} more comments in the JSON file." },
     "({count} comments. The full JSON file keeps positions & replies — attach it.)": { one: "({count} comment. The full JSON file keeps positions & replies — attach it.)", other: "({count} comments. The full JSON file keeps positions & replies — attach it.)" },
   };
+  var hasOwn = Object.prototype.hasOwnProperty;
   var LOCALES = (window.AnnotateLocales && typeof window.AnnotateLocales === "object") ? window.AnnotateLocales : {};
+  function hasLocale(k) {
+    return !!k && hasOwn.call(LOCALES, k) && !!LOCALES[k] && typeof LOCALES[k] === "object";
+  }
   function pickLocale(want) {
     want = String(want || "en").trim();
     var auto = want.toLowerCase() === "auto";
     var tries = auto ? [].concat(navigator.languages || navigator.language || []) : [want];
     for (var i = 0; i < tries.length; i++) {
-      var tag = String(tries[i]), base = tag.split("-")[0];
-      if (base.toLowerCase() === "en") return "en";
-      if (LOCALES[tag]) return tag;
-      if (LOCALES[base]) return base;
+      var tag = String(tries[i] || "").trim().replace(/_/g, "-");
+      if (!tag) continue;
+      var lower = tag.toLowerCase(), base = tag.split("-")[0], baseLower = base.toLowerCase();
+      if (baseLower === "en") return "en";
+      if (hasLocale(tag)) return tag;
+      if (hasLocale(lower)) return lower;
+      if (hasLocale(base)) return base;
+      if (hasLocale(baseLower)) return baseLower;
     }
     if (!auto) console.warn("[annotate] No messages for locale \"" + want + "\", so the UI stays in English. Load its locale file before annotate.js.");
     return "en";
   }
   var LOCALE = pickLocale(scriptData.locale || globalConfig.locale);
-  var MESSAGES = {};
+  CFG.locale = LOCALE;
+  var MESSAGES = Object.create(null);
   [LOCALE === "en" ? null : LOCALES[LOCALE], globalConfig.messages].forEach(function (table) {
     if (table && typeof table === "object")
-      Object.keys(table).forEach(function (k) { MESSAGES[k] = table[k]; });
+      Object.keys(table).forEach(function (k) { if (k !== "__proto__") MESSAGES[k] = table[k]; });
   });
-  var pluralRules = {};
+  var pluralRules = Object.create(null);
   function pluralForm(lang, n) {
-    try { return (pluralRules[lang] = pluralRules[lang] || new Intl.PluralRules(lang)).select(n); }
-    catch (e) { return n === 1 ? "one" : "other"; }
+    try {
+      var r = hasOwn.call(pluralRules, lang) ? pluralRules[lang] : (pluralRules[lang] = new Intl.PluralRules(lang));
+      return r.select(n);
+    } catch (e) { return n === 1 ? "one" : "other"; }
+  }
+  function resolveMsg(entry, lang, vars) {
+    if (entry && typeof entry === "object") {
+      var form = vars && typeof vars.count === "number" ? pluralForm(lang, vars.count) : "other";
+      var picked = (hasOwn.call(entry, form) && typeof entry[form] === "string" && entry[form]) ||
+        (hasOwn.call(entry, "other") && typeof entry.other === "string" && entry.other) || "";
+      return picked;
+    }
+    return typeof entry === "string" ? entry : "";
   }
   function tx(key, vars) {
-    var own = Object.prototype.hasOwnProperty.call(MESSAGES, key) && !!MESSAGES[key];
-    var msg = own ? MESSAGES[key] : (EN_PLURALS[key] || key);
-    if (msg && typeof msg === "object") {
-      var form = vars && typeof vars.count === "number" ? pluralForm(own ? LOCALE : "en", vars.count) : "other";
-      msg = msg[form] || msg.other || key;
-    }
-    msg = String(msg);
+    var msg = hasOwn.call(MESSAGES, key) ? resolveMsg(MESSAGES[key], LOCALE, vars) : "";
+    if (!msg) msg = resolveMsg(hasOwn.call(EN_PLURALS, key) ? EN_PLURALS[key] : key, "en", vars) || key;
     if (!vars) return msg;
     return msg.replace(/\{(\w+)\}/g, function (m, name) {
-      return Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : m;
+      return hasOwn.call(vars, name) ? String(vars[name]) : m;
     });
   }
   // For sentences that hold elements (a bold address, a <kbd>): each {name} in
   // the translated text becomes slots[name], the rest becomes text nodes.
   function tNodes(key, slots) {
+    var seen = Object.create(null);
     return tx(key).split(/\{(\w+)\}/).map(function (part, i) {
-      if (i % 2) return slots[part] || document.createTextNode("{" + part + "}");
+      if (i % 2) {
+        var node = slots && hasOwn.call(slots, part) ? slots[part] : null;
+        if (node && node.nodeType) {
+          if (seen[part]) return node.cloneNode(true);
+          seen[part] = true;
+          return node;
+        }
+        return document.createTextNode("{" + part + "}");
+      }
       return part ? document.createTextNode(part) : null;
     }).filter(Boolean);
   }
@@ -311,12 +335,38 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
     });
   }
+  function stripSpan(s) {
+    var m = /^<span>([\s\S]*)<\/span>$/i.exec(String(s));
+    return m ? m[1] : String(s);
+  }
+  function iconLabel(icon, label) {
+    var out = [];
+    if (icon) {
+      var w = document.createElement("span");
+      w.innerHTML = icon;
+      while (w.firstChild) out.push(w.removeChild(w.firstChild));
+    }
+    out.push(el("span", { text: stripSpan(label) }));
+    return out;
+  }
+  function richHintNodes(str) {
+    var out = [], re = /<br\s*\/?>|<kbd>([^<]*)<\/kbd>/gi, last = 0, m;
+    str = String(str);
+    while ((m = re.exec(str))) {
+      if (m.index > last) out.push(document.createTextNode(str.slice(last, m.index)));
+      out.push(m[1] !== undefined ? el("kbd", { text: m[1] }) : document.createElement("br"));
+      last = re.lastIndex;
+    }
+    if (last < str.length) out.push(document.createTextNode(str.slice(last)));
+    return out;
+  }
   function fmtTime(iso) {
     var d = new Date(iso), now = Date.now(), diff = (now - d) / 1000;
     if (diff < 60) return tx("just now");
     if (diff < 3600) return tx("{n}m ago", { n: Math.floor(diff / 60) });
     if (diff < 86400) return tx("{n}h ago", { n: Math.floor(diff / 3600) });
-    return LOCALE === "en" ? d.toLocaleDateString() : d.toLocaleDateString(LOCALE);
+    if (LOCALE !== "en") { try { return d.toLocaleDateString(LOCALE); } catch (e) {} }
+    return d.toLocaleDateString();
   }
   function initials(name) {
     var p = String(name || "?").trim().split(/\s+/);
@@ -2865,7 +2915,7 @@
     bar.appendChild(offBtn);
     root.appendChild(bar);
 
-    launchEl = el("button", { id: "__an_launch", class: SIDE, html: ICONS.bubble + tx("<span>Review</span>") });
+    launchEl = el("button", { id: "__an_launch", class: SIDE }, iconLabel(ICONS.bubble, tx("<span>Review</span>")));
     listen(launchEl, "click", function () {
       if (!state.author && !hasInvite() && !authHook) askName(function () { setEnabled(true); });
       else setEnabled(true);
@@ -3299,14 +3349,14 @@
     var unread = unreadIds();
     var list = sortedForPanel(visibleComments(unread));
     if (!list.length) {
-      var msg = state.query
-        ? tx("No comments match “{query}”.", { query: esc(state.query) })
+      var emptyBody = state.query
+        ? el("div", { text: tx("No comments match “{query}”.", { query: state.query }) })
         : state.filter === "resolved"
-          ? tx("Nothing resolved yet.")
-          : tx("No comments yet.<br>Select any text, or pick a tool from the toolbar — try <kbd>H</kbd> highlight or <kbd>P</kbd> pin.");
+          ? el("div", { text: tx("Nothing resolved yet.") })
+          : el("div", {}, richHintNodes(tx("No comments yet.<br>Select any text, or pick a tool from the toolbar — try <kbd>H</kbd> highlight or <kbd>P</kbd> pin.")));
       listEl.appendChild(el("div", { class: "an-empty" }, [
         el("div", { class: "an-eicon", html: ICONS.bubble }),
-        el("div", { html: msg }),
+        emptyBody,
       ]));
       updateCount();
       renderFooter();
@@ -3322,7 +3372,7 @@
           (function(){ var d = el("span",{class:"an-dot"}); d.style.background=c.color; return d; })(),
           document.createTextNode("#" + idx + " " + (TYPE_LABEL[c.type] || c.type)),
         ]),
-        c.status === "resolved" ? el("span", { class: "an-rbadge", html: ICONS.check + tx("<span>Resolved</span>") })
+        c.status === "resolved" ? el("span", { class: "an-rbadge" }, iconLabel(ICONS.check, tx("<span>Resolved</span>")))
           : c.status !== "open" && STATUSES[c.status] ? el("span", { class: "an-sbadge an-s-" + c.status, text: STATUSES[c.status] }) : null,
         el("span", { class: "an-when", text: fmtTime(c.createdAt) }),
       ]);
@@ -3416,22 +3466,22 @@
       var hbox = el("div", { class: "an-history" });
       if (historyOpen[c.id]) { hbox.classList.add("an-show"); fillHistory(c, hbox); }
       var act = el("div", { class: "an-cact" }, [
-        el("button", { class: "an-mini", html: ICONS.reply + tx("<span>Reply</span>"), onclick: function (e) {
+        el("button", { class: "an-mini", onclick: function (e) {
           e.stopPropagation(); rbox.classList.toggle("an-show"); rin.focus();
-        } }),
-        el("button", { class: "an-mini", html: (c.resolved ? "" : ICONS.check) + "<span>" + (c.resolved ? tx("Reopen") : tx("Resolve")) + "</span>", onclick: function (e) {
+        } }, iconLabel(ICONS.reply, tx("<span>Reply</span>"))),
+        el("button", { class: "an-mini", onclick: function (e) {
           e.stopPropagation();
           var updated = patchComment(c.id, { resolved: !c.resolved });
           if (updated) { mergeComment(updated); renderAll(); renderPanel(); }
-        } }),
+        } }, iconLabel(c.resolved ? "" : ICONS.check, c.resolved ? tx("Reopen") : tx("Resolve"))),
         !REMOTE || isReviewAuthor() ? statusSelect(c) : null,
         assignButton(c),
-        isMine(c) ? el("button", { class: "an-mini", html: ICONS.edit + tx("<span>Edit</span>"), onclick: function (e) {
+        isMine(c) ? el("button", { class: "an-mini", onclick: function (e) {
           e.stopPropagation();
           eta.value = c.text || "";
           ebox.classList.toggle("an-show");
           eta.focus();
-        } }) : null,
+        } }, iconLabel(ICONS.edit, tx("<span>Edit</span>"))) : null,
         el("button", { class: "an-mini an-histbtn", text: tx("History"), "aria-expanded": historyOpen[c.id] ? "true" : "false", onclick: function (e) {
           e.stopPropagation();
           historyOpen[c.id] = !historyOpen[c.id];
@@ -3896,20 +3946,19 @@
     if (REMOTE) footEl.appendChild(el("div", { class: "an-exportlbl", text: tx("Keep a copy") }));
     footEl.appendChild(el("div", { class: "an-footrow" + (canShare ? " an-four" : "") }, [
       // The pulse asks for action; in a synced review there is none to take.
-      el("button", { class: "an-fbtn" + (n && !REMOTE ? " an-pulse" : ""), title: tx("Download comments as JSON"), html: ICONS.download + tx("<span>Download</span>"), onclick: exportComments }),
-      el("button", { class: "an-fbtn", title: tx("Copy comments as JSON"), "aria-label": tx("Copy comments as JSON"), html: ICONS.copy + tx("<span>Copy</span>"), onclick: copyComments }),
+      el("button", { class: "an-fbtn" + (n && !REMOTE ? " an-pulse" : ""), title: tx("Download comments as JSON"), onclick: exportComments }, iconLabel(ICONS.download, tx("<span>Download</span>"))),
+      el("button", { class: "an-fbtn", title: tx("Copy comments as JSON"), "aria-label": tx("Copy comments as JSON"), onclick: copyComments }, iconLabel(ICONS.copy, tx("<span>Copy</span>"))),
       CFG.postUrl ? el("button", { class: "an-fbtn", text: tx("Send feedback"), onclick: function () { submitAll().catch(function () {}); } }) : null,
-      canShare ? el("button", { class: "an-fbtn", title: tx("Send comments to {dest}", { dest: state.share }), html: ICONS.share + tx("<span>Share</span>"), onclick: shareComments }) : null,
-      el("button", { class: "an-fbtn", html: ICONS.upload + tx("<span>Import</span>"), onclick: pickImportFile }),
+      canShare ? el("button", { class: "an-fbtn", title: tx("Send comments to {dest}", { dest: state.share }), onclick: shareComments }, iconLabel(ICONS.share, tx("<span>Share</span>"))) : null,
+      el("button", { class: "an-fbtn", onclick: pickImportFile }, iconLabel(ICONS.upload, tx("<span>Import</span>"))),
     ]));
     if (!REMOTE) {
       var all = projectComments(), pages = pageCount(all);
       if (all.length > n && pages > 1) footEl.appendChild(el("button", {
         class: "an-sitebtn", "data-action": "download-site",
         title: tx("Download the comments from every page of this site as one JSON file"),
-        html: ICONS.download + "<span>" + tx("All pages ({count} comments, {pages} pages)", { count: all.length, pages: pages }) + "</span>",
         onclick: function () { exportComments({ scope: "site" }); },
-      }));
+      }, iconLabel(ICONS.download, tx("All pages ({count} comments, {pages} pages)", { count: all.length, pages: pages }))));
     }
   }
 
@@ -3979,7 +4028,7 @@
       ]);
     }
     function btn(label, icon, ghost, onclick) {
-      return el("button", { class: "an-sbtn" + (ghost ? " an-ghost2" : ""), html: icon + "<span>" + esc(label) + "</span>", onclick: onclick });
+      return el("button", { class: "an-sbtn" + (ghost ? " an-ghost2" : ""), onclick: onclick }, iconLabel(icon, label));
     }
 
     var dlButton = btn(tx("Download JSON"), ICONS.download, false, function () { exportComments(); });

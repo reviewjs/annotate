@@ -15,7 +15,7 @@ const EN_PLURALS = vm.runInNewContext('(' + source.match(/var EN_PLURALS = (\{[\
 
 const unique = (text, re) => [...new Set(text.match(re) || [])].sort().join(' ');
 const placeholders = text => unique(text, /\{\w+\}/g);
-const tags = text => unique(text, /<\/?\w+[^>]*>/g);
+const tags = text => (text.match(/<\/?[a-zA-Z][^>]*>|[<>]/g) || []).sort().join(' ');
 
 // Plural categories a language uses for everyday counts ("other" is always the
 // fallback). French "many" only starts at a million, so it is not required.
@@ -68,6 +68,9 @@ test('the check reports broken tables', () => {
   assert.deepEqual(broken(t => { t['{who} replied'] = 'a répondu'; }), ['placeholders differ: {who} replied']);
   assert.deepEqual(broken(t => { t['{who} replied'] = '{qui} a répondu'; }), ['placeholders differ: {who} replied']);
   assert.deepEqual(broken(t => { t['<span>Reply</span>'] = 'Répondre'; }), ['markup differs: <span>Reply</span>']);
+  assert.deepEqual(broken(t => { t['<span>Reply</span>'] = '<span>Répondre</span><span>!</span>'; }), ['markup differs: <span>Reply</span>']);
+  assert.deepEqual(broken(t => { t['<span>Reply</span>'] = '<span>Répondre</span><img src=x onerror=1'; }), ['markup differs: <span>Reply</span>']);
+  assert.deepEqual(broken(t => { t['Cancel'] = '<script>alert(1)</script>'; }), ['markup differs: Cancel']);
   assert.deepEqual(broken(t => { t['Cancel'] = ''; }), ['empty or not a text: Cancel']);
   assert.deepEqual(broken(t => { t[count] = '{count} commentaires'; }), [`needs plural forms: ${count}`]);
   assert.deepEqual(broken(t => { delete t[count].one; }), [`no "one" form: ${count}`]);
