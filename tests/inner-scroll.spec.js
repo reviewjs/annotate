@@ -99,7 +99,8 @@ test('a pin dropped between two rows stays where it was dropped', async ({ page 
   expect(Math.abs(pin.y - gap.y)).toBeLessThan(3);
 });
 
-async function highlightRow(page, n, text) {
+// Selects the text of a row, which opens the comment box.
+async function selectRow(page, n) {
   await page.evaluate((n) => {
     const row = [...document.querySelectorAll('.row')].find(r => r.textContent === 'Row ' + n);
     const range = document.createRange();
@@ -109,8 +110,11 @@ async function highlightRow(page, n, text) {
     sel.addRange(range);
     row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
   }, n);
+  await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+}
+async function highlightRow(page, n, text) {
+  await selectRow(page, n);
   const composer = page.locator('#__an_compose');
-  await expect(composer).toHaveClass(/an-show/);
   await composer.locator('textarea').fill(text);
   await composer.locator('.an-primary').click();
   return page.evaluate(() => window.Annotate.comments().at(-1).id);
@@ -139,17 +143,20 @@ test('focusing a highlight scrolls the inner container to it', async ({ page }) 
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-// Puts a comment saved earlier on the page.
-async function saved(page, type, geom) {
-  return page.evaluate(([type, geom]) => {
+// Puts comments saved earlier on the page. Each has its type as its id.
+async function savedComments(page, list) {
+  await page.evaluate((list) => {
     const now = new Date().toISOString();
-    localStorage.setItem('annotate:scroll-shell', JSON.stringify({ comments: [{
-      id: 'saved', type, author: 'T', text: 'Wrong price', color: '#f59e0b', page: 'scroll-shell:' + location.pathname,
-      geom: { kind: type, ...geom }, resolved: false, replies: [], createdAt: now, updatedAt: now,
-    }] }));
+    localStorage.setItem('annotate:scroll-shell', JSON.stringify({ comments: list.map(c => ({
+      id: c.type, author: 'T', text: 'Wrong price', color: '#f59e0b', page: 'scroll-shell:' + location.pathname,
+      resolved: false, replies: [], createdAt: now, updatedAt: now, ...c,
+    })) }));
     window.Annotate.refresh();
-    return 'saved';
-  }, [type, geom]);
+  }, list);
+}
+async function saved(page, type, geom) {
+  await savedComments(page, [{ id: 'saved', type, geom: { kind: type, ...geom } }]);
+  return 'saved';
 }
 
 // Replaces the app with a normal page, where the window scrolls.
@@ -356,4 +363,134 @@ test('the + button of a section wider than its container stays in the part in vi
   const box = await plusButton(page).boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(500);
+});
+
+// Saves one mark of each kind on row 4, and waits until the pin has dropped in.
+async function marksOnRow4(page) {
+  const selector = '.list > .row:nth-of-type(4)';
+  await savedComments(page, [
+    { type: 'pin', geom: { kind: 'pin', selector, x: 0.3, y: 0.5 } },
+    { type: 'block', geom: { kind: 'block', selector } },
+    { type: 'shape', geom: { kind: 'rect', selector, x: 0.4, y: 0.2, w: 0.1, h: 0.5 } },
+    { type: 'highlight', anchor: { exact: 'Row 4', prefix: 'Row 3', suffix: 'Row 5' } },
+  ]);
+  await page.waitForFunction(() => document.querySelector('.an-pin').getAnimations().length === 0);
+}
+// How far below the top of its row each mark is drawn.
+const MARKS = { pin: '.an-pin:not(.an-draft)', tab: '.an-block-tab', shape: 'rect.an-hit', highlight: '.an-highlight[data-an="highlight"]' };
+const placesOnRow = (page, n, marks) => page.evaluate(([n, marks]) => {
+  const top = [...document.querySelectorAll('.row')].find(r => r.textContent === 'Row ' + n).getBoundingClientRect().top;
+  return Object.fromEntries(Object.entries(marks).map(([name, selector]) => {
+    const mark = document.querySelector(selector);
+    return [name, mark ? Math.round(mark.getBoundingClientRect().top - top) : 'not drawn'];
+  }));
+}, [n, marks]);
+const NOT_DRAWN = { pin: 'not drawn', tab: 'not drawn', shape: 'not drawn', highlight: 'not drawn' };
+
+// Starts a pin comment on row 6 and types half a sentence.
+async function startWriting(page) {
+  const box = await page.locator('.row').nth(5).boundingBox();
+  await page.keyboard.press('p');
+  await page.mouse.click(box.x + 60, box.y + 60);
+  await expect(page.locator('#__an_compose textarea')).toBeFocused();
+  await page.keyboard.type('Half a sen');
+}
+
+test('saved marks follow the list while a comment is being written', async ({ page }) => {
+  await marksOnRow4(page);
+  await closePanel(page);
+  const atRest = await placesOnRow(page, 4, MARKS);
+  expect(Object.values(atRest)).not.toContain('not drawn');
+  await startWriting(page);
+  const draft = { draft: '.an-pin.an-draft' }, draftAtRest = await placesOnRow(page, 6, draft);
+
+  await scrollList(page, 100);
+  await expect.poll(() => placesOnRow(page, 4, MARKS)).toEqual(atRest);
+  await expect.poll(() => placesOnRow(page, 6, draft)).toEqual(draftAtRest);
+  await scrollList(page, 1200);
+  await expect.poll(() => placesOnRow(page, 4, MARKS)).toEqual(NOT_DRAWN);
+  await scrollList(page, 0);
+  await expect.poll(() => placesOnRow(page, 4, MARKS)).toEqual(atRest);
+
+  // Nothing typed is lost, and the box still has the keyboard.
+  await page.keyboard.type('tence');
+  await expect(page.locator('#__an_compose textarea')).toHaveValue('Half a sentence');
+  await page.locator('#__an_compose .an-primary').click();
+  expect(await page.evaluate(() => window.Annotate.comments().at(-1).text)).toBe('Half a sentence');
+});
+
+test('saved marks follow content that changes while a comment is being written', async ({ page }) => {
+  await marksOnRow4(page);
+  await closePanel(page);
+  await startWriting(page);
+  const atRest = await placesOnRow(page, 4, MARKS);
+  await page.evaluate(() => {
+    const line = document.createElement('p');
+    line.textContent = 'New today';
+    document.querySelector('.list').before(line);
+  });
+  await expect.poll(() => placesOnRow(page, 4, MARKS)).toEqual(atRest);
+  await expect(page.locator('#__an_compose textarea')).toHaveValue('Half a sen');
+  await expect(page.locator('#__an_compose textarea')).toBeFocused();
+});
+
+test('the text a comment is being written about stays highlighted when the list scrolls', async ({ page }) => {
+  await closePanel(page);
+  await selectRow(page, 4);
+  const mark = { mark: '.an-highlight' }, atRest = await placesOnRow(page, 4, mark);
+  expect(atRest.mark).not.toBe('not drawn');
+  await scrollList(page, 100);
+  await expect.poll(() => placesOnRow(page, 4, mark)).toEqual(atRest);
+  await scrollList(page, 1200);
+  await expect(page.locator('.an-highlight')).toHaveCount(0);
+  await scrollList(page, 0);
+  await expect.poll(() => placesOnRow(page, 4, mark)).toEqual(atRest);
+  // Also when the app draws its list again.
+  await page.evaluate(() => { const list = document.querySelector('.list'); list.innerHTML = list.innerHTML; });
+  await scrollList(page, 100);
+  await expect.poll(() => placesOnRow(page, 4, mark)).toEqual(atRest);
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.an-highlight')).toHaveCount(0);
+  await scrollList(page, 0);
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(page.locator('.an-highlight')).toHaveCount(0);
+});
+
+test('a list scrolled while a shape is drawn takes the saved marks along', async ({ page }) => {
+  await marksOnRow4(page);
+  await closePanel(page);
+  const atRest = await placesOnRow(page, 4, MARKS), box = await page.locator('.row').nth(5).boundingBox();
+  await page.keyboard.press('r');
+  await page.mouse.move(box.x + 60, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160, box.y + 50, { steps: 3 });
+  await scrollList(page, 40);
+  await page.mouse.move(box.x + 200, box.y + 60, { steps: 3 });
+  await page.mouse.up();
+  await expect(page.locator('#__an_compose')).toHaveClass(/an-show/);
+  await expect.poll(() => placesOnRow(page, 4, MARKS)).toEqual(atRest);
+});
+
+test('a pin drops in once and stays solid while the list scrolls', async ({ page }) => {
+  await closePanel(page);
+  const dropping = await page.evaluate(() => {
+    const now = new Date().toISOString();
+    localStorage.setItem('annotate:scroll-shell', JSON.stringify({ comments: [{ id: 'one', type: 'pin', author: 'T', text: 'x', color: '#f59e0b',
+      page: 'scroll-shell:' + location.pathname, geom: { kind: 'pin', selector: '.list > .row:nth-of-type(4)', x: 0.3, y: 0.5 },
+      resolved: false, replies: [], createdAt: now, updatedAt: now }] }));
+    window.Annotate.refresh();
+    return document.querySelector('.an-pin').getAnimations().length;
+  });
+  expect(dropping).toBe(1);
+  await page.waitForFunction(() => document.querySelector('.an-pin').getAnimations().length === 0);
+  const faintest = await page.evaluate(() => new Promise((done) => {
+    let lowest = 1, frame = 0;
+    (function step() {
+      document.querySelector('#scroller').scrollTop += 4;
+      lowest = Math.min(lowest, +getComputedStyle(document.querySelector('.an-pin')).opacity);
+      if (++frame < 20) requestAnimationFrame(step); else done(lowest);
+    })();
+  }));
+  expect(faintest).toBe(1);
 });

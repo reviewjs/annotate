@@ -2292,7 +2292,7 @@ const createController = function (host) {
   }
 
   function renderAll() {
-    if (destroyed || !booted || drawing || pendingDraft) return;
+    if (destroyed || !booted || drawing) return;
     ensureOverlay();
     if (!state.enabled) { clearVisuals(); updateCount(); return; }
     clearVisuals();
@@ -2337,6 +2337,7 @@ const createController = function (host) {
     });
     observeAnchors();
     updateCount();
+    if (pendingDraft) drawDraft();
   }
 
   function anchorVisible(node) {
@@ -2510,6 +2511,9 @@ const createController = function (host) {
     overlay.appendChild(badge);
   }
 
+  // A pin drops in when it first appears. Drawn again, it goes on from there:
+  // starting over in every frame of a scroll would keep it nearly invisible.
+  var pinShownAt = {}; // comment id -> time
   function renderPin(c, missingSlot) {
     var anchorEl = c.geom.selector ? resolveAnchorEl(c.geom.selector) : null;
     if (!anchorEl && c.geom.selector !== "body") { c.__anchorMissing = true; renderMissingAnchor(c, missingSlot); return; }
@@ -2522,6 +2526,8 @@ const createController = function (host) {
     var idx = state.comments.indexOf(c) + 1;
     var pin = pinNode(c.geom, box, c.color, idx);
     if (c.id === state.activeId) pin.classList.add("an-active");
+    if (!pinShownAt[c.id]) pinShownAt[c.id] = performance.now();
+    pin.style.animationDelay = (pinShownAt[c.id] - performance.now()) + "ms";
     pin.title = c.text || "";
     pin.style.pointerEvents = "auto";
     listen(pin, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
@@ -2711,19 +2717,29 @@ const createController = function (host) {
 
   // The mark being commented on stays visible, with its element, until the
   // comment is posted or cancelled.
-  var draftMark = null;
+  var draftMarks = [];
   function drawDraft() {
-    if (draftMark) { draftMark.remove(); draftMark = null; }
+    draftMarks.forEach(function (m) { m.remove(); });
+    draftMarks = [];
+    delete highlightRanges.__temp;
     var t = pendingDraft && pendingDraft.target, g = t && pendingDraft.geom;
     if (t && !t.el.isConnected) t.el = resolveAnchorEl(g.selector) || t.el;
     showTarget(t ? t.el : null);
+    if (pendingDraft && pendingDraft.range) draftMarks = paintRange(draftRange(pendingDraft), pendingDraft.color, "__temp");
     if (!t || !t.el.isConnected || g.kind === "block") return;
     var box = docBox(t.el);
     if (markClipped(t.el, box, g)) return;
     ensureOverlay();
-    draftMark = g.kind === "pin" ? pinNode(g, box, pendingDraft.color, state.comments.length + 1) : shapeNode(g, box, pendingDraft.color);
-    draftMark.classList.add("an-draft");
-    (g.kind === "pin" ? pinLayer : overlay).appendChild(draftMark);
+    var mark = g.kind === "pin" ? pinNode(g, box, pendingDraft.color, state.comments.length + 1) : shapeNode(g, box, pendingDraft.color);
+    mark.classList.add("an-draft");
+    (g.kind === "pin" ? pinLayer : overlay).appendChild(mark);
+    draftMarks = [mark];
+  }
+  // The selected text, found again by its words when the page has replaced it.
+  function draftRange(draft) {
+    var found = draft.range.collapsed && resolveHighlightAnchor(draft.anchor);
+    if (found && found.status === "ok") draft.range = rangeFromQuote(draft.anchor, found.how) || draft.range;
+    return draft.range;
   }
 
   // ==========================================================================
@@ -2816,7 +2832,7 @@ const createController = function (host) {
     }
     composer.style.left = (px + window.scrollX) + "px";
     composer.style.top = (py + window.scrollY) + "px";
-    drawDraft();
+    renderAll();   // with the draft, and with what moved while a shape was drawn
     setTimeout(function () { ta.focus(); }, 30);
   }
   // Names the element the comment is attached to, with a button to move to the
@@ -2921,15 +2937,6 @@ const createController = function (host) {
     d.style.cssText = "width:11px;height:11px;border-radius:50%;display:inline-block;background:" + color;
     return d;
   }
-  var tempMarks = [];
-  function paintTemp(range, color) {
-    tempMarks = paintRange(range, color, "__temp");
-  }
-  function clearTemp() {
-    tempMarks.forEach(function (m) { m.remove(); });
-    delete highlightRanges.__temp;
-    tempMarks = [];
-  }
   function clearDrawing() {
     if (!drawing) return;
     if (drawing.node && drawing.node.parentNode) drawing.node.parentNode.removeChild(drawing.node);
@@ -2940,7 +2947,6 @@ const createController = function (host) {
     clearDrawing();
     pendingDraft = null;
     drawDraft();
-    clearTemp();
     swallowClick = false;
     if (composer) composer.classList.remove("an-show");
     if (!keepTool) setTool("cursor");
@@ -2954,7 +2960,6 @@ const createController = function (host) {
     var c = createComment(draft);
     if (!c) return;
     composer.classList.remove("an-show");
-    clearTemp();
     state.comments.push(c);
     pendingDraft = null;
     drawDraft();
@@ -2983,10 +2988,9 @@ const createController = function (host) {
       if (offLimits(range.commonAncestorContainer)) return;
       var q = quoteFromRange(range);
       if (!q) return;
-      var rect = range.getBoundingClientRect();
-      paintTemp(range.cloneRange(), state.color);
+      var rect = range.getBoundingClientRect(), draft = { type: "highlight", color: state.color, anchor: q, range: range.cloneRange() };
       sel.removeAllRanges();
-      openComposer(rect.left, rect.bottom + 6, { type: "highlight", color: state.color, anchor: q });
+      openComposer(rect.left, rect.bottom + 6, draft);
     }, 0);
   });
 
@@ -3470,10 +3474,10 @@ const createController = function (host) {
       var _scRaf = 0;
       function relayout() {
         if (!overlay || drawing) return;
-        if (pendingDraft) { drawDraft(); return; }
         aimAtPointer();
         sizeOverlay();
         if (anchorsMoved() || Object.keys(highlightRanges).length) renderAll();
+        else if (pendingDraft) drawDraft();
       }
       var _ro = new ResizeObserver(function () {
         if (_roRaf) return;
@@ -3641,6 +3645,7 @@ const createController = function (host) {
       hidePlus(true);
       if (helpEl) helpEl.classList.remove("an-show");
       clearVisuals();
+      pinShownAt = {};
       if (overlay) overlay.style.display = "none";
       if (pinLayer) pinLayer.style.display = "none";
       if (root) root.style.display = "none";
@@ -4919,7 +4924,7 @@ const createController = function (host) {
     clearTimeout(contentTimer); clearTimeout(contentMaxTimer);
     contentTimer = contentMaxTimer = 0;
     if (!state.enabled || destroyed) return;
-    if (drawing || pendingDraft) { scheduleContent(); return; }
+    if (drawing) { scheduleContent(); return; }
     ensureHost(); renderAll();
   }
   function scheduleContent() {
