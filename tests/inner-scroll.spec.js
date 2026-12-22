@@ -286,3 +286,74 @@ test('on a normal page the tab sits beside the section, or inside the window whe
   expect(full.right).toBeLessThanOrEqual(width);
   expect(full.page).toBe(width);
 });
+
+const scrollList = (page, top) => page.evaluate((top) => { document.querySelector('#scroller').scrollTop = top; }, top);
+const plusButton = page => page.locator('#__an_plus');
+
+// Turns the rows into paragraphs, which get a + button.
+async function paragraphRows(page) {
+  await page.evaluate(() => {
+    const list = document.querySelector('.list');
+    list.innerHTML = list.innerHTML.replace(/<(\/?)div/g, '<$1p');
+    list.querySelectorAll('p').forEach((p) => { p.style.margin = '0'; });
+  });
+}
+// Points at an element without the real mouse: WebKit repeats the last real
+// mouse move after a scroll, which brings the button to another row.
+async function pointAt(page, selector) {
+  await page.evaluate((selector) => {
+    const node = document.querySelector(selector), r = node.getBoundingClientRect();
+    node.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: Math.max(r.left, 0) + 100, clientY: r.top + r.height / 2 }));
+  }, selector);
+  await expect(plusButton(page)).toHaveClass(/an-show/);
+}
+// The text of the row beside the + button, and the button's place in it.
+const besidePlus = page => page.evaluate(() => {
+  const b = document.querySelector('#__an_plus').getBoundingClientRect(), y = b.top + b.height / 2;
+  const row = [...document.querySelectorAll('.row')].find((n) => { const r = n.getBoundingClientRect(); return r.top <= y && y < r.bottom; });
+  return row.textContent + ' at ' + Math.round(y - row.getBoundingClientRect().top);
+});
+
+test('the + button follows its row when the list scrolls, and its note goes to that row', async ({ page }) => {
+  await paragraphRows(page);
+  await closePanel(page);
+  await pointAt(page, '.row:nth-of-type(6)');
+  const atRest = await besidePlus(page);
+  expect(atRest).toMatch(/^Row 6 at /);
+  await scrollList(page, 160);
+  await expect.poll(() => besidePlus(page)).toBe(atRest);
+  await plusButton(page).click();
+  await expect(page.locator('#__an_compose.an-show .an-ctarget')).toContainText('Row 6');
+});
+
+test('the + button hides when its row leaves the list, not over the header or below the list', async ({ page }) => {
+  await paragraphRows(page);
+  await page.evaluate(() => { document.querySelector('#scroller').style.marginBottom = '100px'; });
+  await closePanel(page);
+  await pointAt(page, '.row:nth-of-type(4)');
+  await scrollList(page, 285);   // the last 35px of row 4 are still in view, its text is not
+  await expect(plusButton(page)).not.toHaveClass(/an-show/);
+  // The same for a long press on that row.
+  await page.evaluate(() => document.querySelector('.row:nth-of-type(4)').dispatchEvent(new Event('touchstart', { bubbles: true })));
+  await page.waitForTimeout(650);
+  await expect(plusButton(page)).not.toHaveClass(/an-show/);
+
+  // Row 30, first at the bottom of the list, then just below it.
+  const bottom = await page.evaluate(() => document.querySelector('.row:nth-of-type(30)').offsetTop - document.querySelector('#scroller').offsetTop - document.querySelector('#scroller').clientHeight);
+  await scrollList(page, bottom + 90);
+  await pointAt(page, '.row:nth-of-type(30)');
+  await scrollList(page, bottom - 10);
+  await expect(plusButton(page)).not.toHaveClass(/an-show/);
+});
+
+test('the + button of a section wider than its container stays in the part in view', async ({ page }) => {
+  await normalPage(page, '<div id="wrap" style="overflow-x:auto;width:500px"><p id="wide" style="margin:0;width:1500px">A long line</p></div><div style="height:2400px"></div>');
+  await closePanel(page);
+  await pointAt(page, '#wide');
+  await page.evaluate(() => { document.querySelector('#wrap').scrollLeft = 400; });
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(plusButton(page)).toHaveClass(/an-show/);
+  const box = await plusButton(page).boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(500);
+});

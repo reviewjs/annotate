@@ -3624,12 +3624,14 @@
         if (!touchHoldTarget) return;
         plusTarget = touchHoldTarget;
         positionPlus(touchHoldTarget);
-        plusBtn.classList.add("an-show");
       }, 500);
     }, { passive: true });
     listen(document, "touchend", function () { clearTimeout(touchHoldTimer); touchHoldTarget = null; }, { passive: true });
     listen(document, "touchmove", function () { clearTimeout(touchHoldTimer); touchHoldTarget = null; }, { passive: true });
-    listen(window, "scroll", function () { if (plusTarget) positionPlus(plusTarget); }, { passive: true });
+    // capture:true so it follows its section inside a nested scroll container too
+    listen(window, "scroll", function (e) {
+      if (plusTarget && (e.target === window || e.target.contains(plusTarget))) positionPlus(plusTarget);
+    }, { passive: true, capture: true });
   }
   function inKeepZone(x, y) {
     if (!plusTarget) return false;
@@ -3650,8 +3652,12 @@
     var padTop = parseFloat(cs.paddingTop) || 0;
     var firstLineMid = r.top + padTop + lh / 2;
     var top = firstLineMid - 15;
+    // It goes with the first line: hidden once a container has scrolled that out
+    // of view, and inside the section where there is no room beside it.
+    var line = clipToScrollers(blk, { left: r.left, top: firstLineMid - 2, width: r.width, height: 4 });
+    if (!line) { hidePlus(true); return; }
     var left = r.left - 40;
-    if (left < 6) left = r.left + 6;
+    if (left < 6 || line.left > r.left + 1) left = Math.max(0, line.left) + 6;
     plusBtn.style.left = left + "px";
     plusBtn.style.top = top + "px";
     clearTimeout(plusHideTimer);
