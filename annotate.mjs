@@ -2377,20 +2377,33 @@ const createController = function (host) {
     if (!anchorVisible(anchorEl)) return;
     var box = docBox(anchorEl);
     rememberAnchor(c, box);
+    // The tab sits beside the top of the section and is 24px high. It stays
+    // inside the containers that scroll the section: `row` is the part of its
+    // strip, from the section's left edge to the right, that they leave in view.
+    var top = box.y + 2, docW = Math.max(document.documentElement.scrollWidth, window.innerWidth);
+    var row = clipToScrollers(anchorEl, { left: box.x - window.scrollX, top: top - window.scrollY, width: box.w + docW, height: 24 });
+    if (!row) return;
+    var start = row.left + window.scrollX, end = Math.min(start + row.width, docW);
+    var right = Math.min(box.x + box.w, end);
+    if (right <= start) return; // scrolled away sideways
     var idx = state.comments.indexOf(c) + 1;
     var tab = el("div", { class: "an-block-tab" + (c.id === state.activeId ? " an-active" : "") }, [
       el("span", { html: ICONS.bubble }), el("span", { text: String(idx) }),
     ]);
     tab.style.background = c.color;
-    var docW = Math.max(document.documentElement.scrollWidth, window.innerWidth);
-    var rightGap = box.x + box.w + 14;
-    if (rightGap > docW - 40) rightGap = box.x + box.w - 30;
-    tab.style.left = rightGap + "px";
-    tab.style.top = (box.y + 2) + "px";
+    tab.style.top = top + "px";
+    // Cut off where the container cuts off the section.
+    var above = row.top + window.scrollY - top, below = 24 - above - row.height;
+    if (above > 0.5 || below > 0.5) {
+      tab.style.clipPath = "inset(" + (above > 0.5 ? above : -9) + "px -9px " + (below > 0.5 ? below : -9) + "px)";
+    }
     tab.title = c.text || "";
     listen(tab, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
     makeMarkerInteractive(tab, c, idx, tx("Section"));
     pinLayer.appendChild(tab);
+    // Beside the section or, where there is no room, inside it.
+    var width = tab.offsetWidth;
+    tab.style.left = (right + 14 + width > end ? Math.min(right - 30, end - width - 4) : right + 14) + "px";
   }
 
   // A rectangle, circle or freehand stroke, drawn over its anchor's box.
@@ -4841,7 +4854,7 @@ const createController = function (host) {
     } else if (c.geom) {
       var ae = c.geom.selector ? resolveAnchorEl(c.geom.selector) : document.body;
       if (ae) {
-        var r = ae.getBoundingClientRect(), at = markPoint(c.geom) || [0.5, 0.2];
+        var r = ae.getBoundingClientRect(), at = markPoint(c.geom) || [0.5, 0]; // a section note's tab is at the top
         scrollToPoint(ae, r.left + at[0] * r.width, r.top + (c.geom.h ? c.geom.y : at[1]) * r.height, 160);
       }
     }

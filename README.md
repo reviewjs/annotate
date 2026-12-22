@@ -83,7 +83,7 @@ That's it — reload the page and the toolbar appears in the bottom-right corner
 > `https://unpkg.com/@reviewjs/annotate@1.8.0/annotate.min.js`
 
 `annotate.min.js` is a compressed copy of `annotate.js`. It does the same and is
-46 KB over the network instead of 73 KB.
+47 KB over the network instead of 74 KB.
 
 ### 2. Self-hosted
 
