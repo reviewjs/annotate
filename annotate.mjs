@@ -2222,6 +2222,7 @@ const createController = function (host) {
   // Make a DOM or SVG marker keyboard-operable: focusable, announced by name,
   // and activated with Enter / Space (mirrors the mouse click). Returns nothing.
   function makeMarkerInteractive(node, c, idx, verb) {
+    node.setAttribute("data-an", c.id);
     node.setAttribute("role", "button");
     node.setAttribute("tabindex", "0");
     node.setAttribute("aria-label", tx("{type} comment #{n}: {text}", {
@@ -2287,10 +2288,49 @@ const createController = function (host) {
     pinLayer.appendChild(pill);
   }
 
+  // Drawing the marks again puts new elements in their place. A click only
+  // counts on the element that was pressed, so a pressed mark stays as it is:
+  // what changes meanwhile is drawn right after the press.
+  var pressTimer = 0, redrawDue = false;
+  function endPress() { clearTimeout(pressTimer); pressTimer = 0; }
+  function holdMarks(ms) {
+    endPress();
+    pressTimer = setTimeout(function () { endPress(); if (redrawDue) renderAll(); }, ms);
+  }
+  listen(document, "pointerdown", function (e) {
+    if (e.button !== 0 || MARK_TOOLS[state.tool] === 1 || !overlay) return;
+    // The limit is for a press whose end never comes, for example behind a dialog.
+    if (overlay.contains(e.target) || pinLayer.contains(e.target)) holdMarks(2000);
+  }, true);
+  // The click comes with the release of a mouse button. After a touch, Safari on
+  // a phone can send it up to 350 ms later.
+  listen(document, "pointerup", function (e) { if (pressTimer) holdMarks(e.pointerType === "mouse" ? 0 : 500); }, true);
+  listen(document, "pointercancel", function () { if (pressTimer) holdMarks(0); }, true);
+
+  // The new mark also gets the keyboard focus of the old one. A highlight has a
+  // mark for every line, so the line counts too.
+  function marksOf(id) {
+    return Array.prototype.filter.call(uiHost.querySelectorAll("[data-an][tabindex]"), function (m) { return m.getAttribute("data-an") === id; });
+  }
+  function focusedMark() {
+    var mark = document.activeElement, id = mark && mark.getAttribute("data-an"), line = id ? marksOf(id).indexOf(mark) : -1;
+    return line < 0 ? null : { id: id, line: line };
+  }
+  function focusMark(was) {
+    var marks = marksOf(was.id), mark = marks[Math.min(was.line, marks.length - 1)];
+    if (!mark) return;
+    mark.focus({ preventScroll: true });
+    // A page that changes something on every focus must not start this again.
+    if (contentObserver) contentObserver.takeRecords();
+  }
+
   function renderAll() {
     if (destroyed || !booted || drawing) return;
     ensureOverlay();
     if (!state.enabled) { clearVisuals(); updateCount(); return; }
+    if (pressTimer) { redrawDue = true; return; }
+    redrawDue = false;
+    var focused = focusedMark();
     clearVisuals();
     anchorCache = {};
     sizeOverlay();
@@ -2334,6 +2374,7 @@ const createController = function (host) {
     observeAnchors();
     updateCount();
     if (pendingDraft) drawDraft();
+    if (focused) focusMark(focused);
   }
 
   function anchorVisible(node) {
@@ -4852,6 +4893,7 @@ const createController = function (host) {
   }
   function focusComment(id, scrollToContent) {
     state.activeId = id;
+    endPress();   // with the click on its mark
     renderAll();
     renderPanel();
     if (!state.panelOpen) openPanel();
