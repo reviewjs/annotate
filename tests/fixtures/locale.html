@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Locale fixture</title>
+</head>
+<body>
+  <main id="content" style="min-height:600px">
+    <h1 id="title">Tarifs</h1>
+    <p id="para">Portez ce vieux whisky au juge blond qui fume.</p>
+  </main>
+  <script src="/locales/fr.js"></script>
+  <script>
+    // ?locale=fr (default) or ?locale=auto
+    var script = document.createElement('script');
+    script.src = '/annotate.js';
+    script.dataset.project = 'locale';
+    script.dataset.locale = new URLSearchParams(location.search).get('locale') || 'fr';
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>

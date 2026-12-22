@@ -145,6 +145,98 @@
     // Watch the page itself for edits made while it is open. Default on with a backend.
     pageWatch: !/^(0|false|off|no)$/i.test(String(scriptData.pageWatch !== undefined ? scriptData.pageWatch : globalConfig.pageWatch !== undefined ? globalConfig.pageWatch : "")),
   };
+  // --------------------------------------------------------------------------
+  // LANGUAGE. The English text stays inline and is the message key; a locale
+  // only supplies translations, so English output is unchanged and a missing
+  // key falls back to English instead of breaking the UI.
+  //   data-locale="fr" / locale: "fr"   which table to use ("auto": the browser's languages)
+  //   window.AnnotateLocales.fr = {...} a table, registered by locales/fr.js
+  //   messages: {...}                   per-key overrides (object config only)
+  // A message is a string, or { one, other, ... } picked with Intl.PluralRules
+  // from vars.count. "{name}" is replaced by vars.name.
+  // --------------------------------------------------------------------------
+  var EN_PLURALS = {
+    "{count} comments changed on this page": { one: "{count} comment changed on this page", other: "{count} comments changed on this page" },
+    "Exported {count} comments": { one: "Exported {count} comment", other: "Exported {count} comments" },
+    "Exported {count} comments across {pages} pages": { one: "Exported {count} comment across {pages} pages", other: "Exported {count} comments across {pages} pages" },
+    "Imported {count} comments": { one: "Imported {count} comment", other: "Imported {count} comments" },
+    "Imported {count} comments across {pages} pages": { one: "Imported {count} comment across {pages} pages", other: "Imported {count} comments across {pages} pages" },
+    "Imported {count} ({skipped} skipped) comments": { one: "Imported {count} ({skipped} skipped) comment", other: "Imported {count} ({skipped} skipped) comments" },
+    "Imported {count} ({skipped} skipped) comments across {pages} pages": { one: "Imported {count} ({skipped} skipped) comment across {pages} pages", other: "Imported {count} ({skipped} skipped) comments across {pages} pages" },
+    "All pages ({count} comments, {pages} pages)": { one: "All pages ({count} comment, {pages} pages)", other: "All pages ({count} comments, {pages} pages)" },
+    "… and {count} more comments in the JSON file.": { one: "… and {count} more comment in the JSON file.", other: "… and {count} more comments in the JSON file." },
+    "({count} comments. The full JSON file keeps positions & replies — attach it.)": { one: "({count} comment. The full JSON file keeps positions & replies — attach it.)", other: "({count} comments. The full JSON file keeps positions & replies — attach it.)" },
+  };
+  var hasOwn = Object.prototype.hasOwnProperty;
+  var LOCALES = (window.AnnotateLocales && typeof window.AnnotateLocales === "object") ? window.AnnotateLocales : {};
+  function hasLocale(k) {
+    return !!k && hasOwn.call(LOCALES, k) && !!LOCALES[k] && typeof LOCALES[k] === "object";
+  }
+  function pickLocale(want) {
+    want = String(want || "en").trim();
+    var auto = want.toLowerCase() === "auto";
+    var tries = auto ? [].concat(navigator.languages || navigator.language || []) : [want];
+    for (var i = 0; i < tries.length; i++) {
+      var tag = String(tries[i] || "").trim().replace(/_/g, "-");
+      if (!tag) continue;
+      var lower = tag.toLowerCase(), base = tag.split("-")[0], baseLower = base.toLowerCase();
+      if (baseLower === "en") return "en";
+      if (hasLocale(tag)) return tag;
+      if (hasLocale(lower)) return lower;
+      if (hasLocale(base)) return base;
+      if (hasLocale(baseLower)) return baseLower;
+    }
+    if (!auto) console.warn("[annotate] No messages for locale \"" + want + "\", so the UI stays in English. Load its locale file before annotate.js.");
+    return "en";
+  }
+  var LOCALE = pickLocale(scriptData.locale || globalConfig.locale);
+  CFG.locale = LOCALE;
+  var MESSAGES = Object.create(null);
+  [LOCALE === "en" ? null : LOCALES[LOCALE], globalConfig.messages].forEach(function (table) {
+    if (table && typeof table === "object")
+      Object.keys(table).forEach(function (k) { if (k !== "__proto__") MESSAGES[k] = table[k]; });
+  });
+  var pluralRules = Object.create(null);
+  function pluralForm(lang, n) {
+    try {
+      var r = hasOwn.call(pluralRules, lang) ? pluralRules[lang] : (pluralRules[lang] = new Intl.PluralRules(lang));
+      return r.select(n);
+    } catch (e) { return n === 1 ? "one" : "other"; }
+  }
+  function resolveMsg(entry, lang, vars) {
+    if (entry && typeof entry === "object") {
+      var form = vars && typeof vars.count === "number" ? pluralForm(lang, vars.count) : "other";
+      var picked = (hasOwn.call(entry, form) && typeof entry[form] === "string" && entry[form]) ||
+        (hasOwn.call(entry, "other") && typeof entry.other === "string" && entry.other) || "";
+      return picked;
+    }
+    return typeof entry === "string" ? entry : "";
+  }
+  function tx(key, vars) {
+    var msg = hasOwn.call(MESSAGES, key) ? resolveMsg(MESSAGES[key], LOCALE, vars) : "";
+    if (!msg) msg = resolveMsg(hasOwn.call(EN_PLURALS, key) ? EN_PLURALS[key] : key, "en", vars) || key;
+    if (!vars) return msg;
+    return msg.replace(/\{(\w+)\}/g, function (m, name) {
+      return hasOwn.call(vars, name) ? String(vars[name]) : m;
+    });
+  }
+  // For sentences that hold elements (a bold address, a <kbd>): each {name} in
+  // the translated text becomes slots[name], the rest becomes text nodes.
+  function tNodes(key, slots) {
+    var seen = Object.create(null);
+    return tx(key).split(/\{(\w+)\}/).map(function (part, i) {
+      if (i % 2) {
+        var node = slots && hasOwn.call(slots, part) ? slots[part] : null;
+        if (node && node.nodeType) {
+          if (seen[part]) return node.cloneNode(true);
+          seen[part] = true;
+          return node;
+        }
+        return document.createTextNode("{" + part + "}");
+      }
+      return part ? document.createTextNode(part) : null;
+    }).filter(Boolean);
+  }
   // Integrator-supplied auth ({ getToken, onUnauthorized, getReviewer }) is object-only,
   // so it can come from AnnotateConfig / init() but never from data-*.
   var authHook = globalConfig.auth && typeof globalConfig.auth.getToken === "function" ? globalConfig.auth : null;
@@ -167,12 +259,12 @@
     set: function (k, v) {
       try { localStorage.setItem(k, v); return true; } catch (e) {
         if (e && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED"))
-          setTimeout(function () { toast("Storage full — export your comments before adding more.", { kind: "error", duration: 8000 }); }, 0);
+          setTimeout(function () { toast(tx("Storage full — export your comments before adding more."), { kind: "error", duration: 8000 }); }, 0);
         return false;
       }
     },
   };
-  var UNSAVED_MSG = "Changes may not be saved — this browser is refusing storage. Your comments are kept on screen and can still be downloaded as JSON.";
+  var UNSAVED_MSG = tx("Changes may not be saved — this browser is refusing storage. Your comments are kept on screen and can still be downloaded as JSON.");
   var quotaWarned = false;
   // Persistent (not toast) warning for the failure modes that toasts can't
   // express: storage denied outright, or writes silently failing. Visibility
@@ -180,20 +272,20 @@
   // an unrelated failed preference write can't leave the banner stuck on.
   function showUnsavedBanner(ok) {
     if (!ok) {
-      if (!quotaWarned) { quotaWarned = true; toast("Storage is unavailable — your comments are kept on screen only.", { kind: "error", duration: 8000 }); }
+      if (!quotaWarned) { quotaWarned = true; toast(tx("Storage is unavailable — your comments are kept on screen only."), { kind: "error", duration: 8000 }); }
       if (!document.getElementById("__an_unsaved"))
         ensureHost().appendChild(el("div", { id: "__an_unsaved", role: "alert", text: UNSAVED_MSG }));
     } else if (document.getElementById("__an_unsaved")) {
       document.getElementById("__an_unsaved").remove();
     }
   }
-  var SORTS = { newest: "Newest first", oldest: "Oldest first", activity: "Latest activity" };
+  var SORTS = { newest: tx("Newest first"), oldest: tx("Oldest first"), activity: tx("Latest activity") };
   var COLORS = [
-    { name: "Amber", hex: "#f59e0b" },
-    { name: "Rose", hex: "#f43f5e" },
-    { name: "Violet", hex: "#8b5cf6" },
-    { name: "Sky", hex: "#0ea5e9" },
-    { name: "Emerald", hex: "#10b981" },
+    { name: tx("Amber"), hex: "#f59e0b" },
+    { name: tx("Rose"), hex: "#f43f5e" },
+    { name: tx("Violet"), hex: "#8b5cf6" },
+    { name: tx("Sky"), hex: "#0ea5e9" },
+    { name: tx("Emerald"), hex: "#10b981" },
   ];
 
   var state = {
@@ -243,11 +335,37 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
     });
   }
+  function stripSpan(s) {
+    var m = /^<span>([\s\S]*)<\/span>$/i.exec(String(s));
+    return m ? m[1] : String(s);
+  }
+  function iconLabel(icon, label) {
+    var out = [];
+    if (icon) {
+      var w = document.createElement("span");
+      w.innerHTML = icon;
+      while (w.firstChild) out.push(w.removeChild(w.firstChild));
+    }
+    out.push(el("span", { text: stripSpan(label) }));
+    return out;
+  }
+  function richHintNodes(str) {
+    var out = [], re = /<br\s*\/?>|<kbd>([^<]*)<\/kbd>/gi, last = 0, m;
+    str = String(str);
+    while ((m = re.exec(str))) {
+      if (m.index > last) out.push(document.createTextNode(str.slice(last, m.index)));
+      out.push(m[1] !== undefined ? el("kbd", { text: m[1] }) : document.createElement("br"));
+      last = re.lastIndex;
+    }
+    if (last < str.length) out.push(document.createTextNode(str.slice(last)));
+    return out;
+  }
   function fmtTime(iso) {
     var d = new Date(iso), now = Date.now(), diff = (now - d) / 1000;
-    if (diff < 60) return "just now";
-    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
-    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+    if (diff < 60) return tx("just now");
+    if (diff < 3600) return tx("{n}m ago", { n: Math.floor(diff / 60) });
+    if (diff < 86400) return tx("{n}h ago", { n: Math.floor(diff / 3600) });
+    if (LOCALE !== "en") { try { return d.toLocaleDateString(LOCALE); } catch (e) {} }
     return d.toLocaleDateString();
   }
   function initials(name) {
@@ -332,7 +450,7 @@
   // the page: serialize() is the single exit point.
   // --------------------------------------------------------------------------
   var SCHEMA = 2;
-  var STATUSES = { open: "Open", in_progress: "In progress", resolved: "Resolved", wont_fix: "Won’t fix" };
+  var STATUSES = { open: tx("Open"), in_progress: tx("In progress"), resolved: tx("Resolved"), wont_fix: tx("Won’t fix") };
   function isClosed(status) { return status === "resolved" || status === "wont_fix"; }
   function safeColor(v) {
     return typeof v === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? v : COLORS[0].hex;
@@ -392,7 +510,7 @@
   // identity on either side — when the display name matches.
   function isMine(c) {
     if (state.authorId && c.authorId) return c.authorId === state.authorId;
-    return c.author === (state.author || "Anonymous");
+    return c.author === (state.author || tx("Anonymous"));
   }
 
   // Local-only mode keeps 1.4 behavior: this browser owns its whole store,
@@ -449,7 +567,7 @@
       page: PAGE,
       url: location.href,
       type: draft.type || "note",
-      author: state.author || "Anonymous",
+      author: state.author || tx("Anonymous"),
       authorId: state.authorId,
       text: String(draft.text || "").slice(0, MAX_COMMENT_TEXT),
       color: safeColor(draft.color || state.color),
@@ -467,7 +585,7 @@
       updatedAt: now,
       editedAt: null,
     };
-    if (!isValidComment(c)) { toast("Cannot save this comment: invalid anchor or content", { kind: "error" }); return null; }
+    if (!isValidComment(c)) { toast(tx("Cannot save this comment: invalid anchor or content"), { kind: "error" }); return null; }
     d.comments.push(c);
     var ok = dbWrite(d); // surfaces the banner if the write was refused; the caller
                 // keeps the comment in state so it stays visible & exportable
@@ -527,7 +645,7 @@
       replyRemoved = c.replies.length < before;
     }
     c.updatedAt = now;
-    if (!isValidComment(c)) { toast("Cannot save this edit: invalid content", { kind: "error" }); return null; }
+    if (!isValidComment(c)) { toast(tx("Cannot save this edit: invalid content"), { kind: "error" }); return null; }
     if (fromUnsaved) d.comments.push(c);
     else d.comments = d.comments.map(function (x) { return x && x.id === id ? c : x; });
     if (!dbWrite(d)) {
@@ -663,10 +781,10 @@
     return { state: s, pending: pending };
   }
   var SYNC_TEXT = {
-    idle: "Sent to the review. The author sees your comments as you post them; there is nothing to submit.",
-    pending: "Sending to the review…",
-    offline: "Offline — changes are kept here and sent when the connection returns.",
-    error: "Not signed in to the review — changes are kept on this device.",
+    idle: tx("Sent to the review. The author sees your comments as you post them; there is nothing to submit."),
+    pending: tx("Sending to the review…"),
+    offline: tx("Offline — changes are kept here and sent when the connection returns."),
+    error: tx("Not signed in to the review — changes are kept on this device."),
   };
   function syncChanged() {
     if (!REMOTE) return;
@@ -799,18 +917,18 @@
   // then fall back to local-only mode rather than degrading silently. The
   // reason stays in the panel footer, not just in a toast.
   var REFUSALS = {
-    invite_invalid: "This review needs a personal invite link, and this page was opened without one (or with an incomplete one). Ask the review's author for your link and open the site through it.",
-    invite_revoked: "The review's author revoked your link. Ask them for a new one.",
-    invite_expired: "Your review link has expired. Ask the review's author for a new one.",
-    review_closed: "The author has closed this review; it no longer accepts feedback.",
-    review_not_found: "This review no longer exists on the server.",
-    origin_not_allowed: "This page's address isn't registered for the review. Open the exact link you were sent, or ask the author to add this address.",
+    invite_invalid: tx("This review needs a personal invite link, and this page was opened without one (or with an incomplete one). Ask the review's author for your link and open the site through it."),
+    invite_revoked: tx("The review's author revoked your link. Ask them for a new one."),
+    invite_expired: tx("Your review link has expired. Ask the review's author for a new one."),
+    review_closed: tx("The author has closed this review; it no longer accepts feedback."),
+    review_not_found: tx("This review no longer exists on the server."),
+    origin_not_allowed: tx("This page's address isn't registered for the review. Open the exact link you were sent, or ask the author to add this address."),
   };
-  var KEEP_LOCAL = "Your comments stay in this browser. Use Download or Copy below and email them to the author.";
+  var KEEP_LOCAL = tx("Your comments stay in this browser. Use Download or Copy below and email them to the author.");
   function sessionRefused(code, viaInvite, message) {
     // A closed review may be reopened; keep the link so a reload then just works.
     if (viaInvite && code !== "review_closed") store.set(INVITE_KEY, "");
-    var why = REFUSALS[code] || (typeof message === "string" && message.trim()) || "The review did not accept this browser (" + (code || "refused") + ").";
+    var why = REFUSALS[code] || (typeof message === "string" && message.trim()) || tx("The review did not accept this browser ({code}).", { code: code || "refused" });
     sync.refusal = why;
     toast(why + " " + KEEP_LOCAL, { kind: "error", duration: 12000 });
     goLocal();
@@ -827,7 +945,7 @@
     clearTimeout(sync.timer); clearTimeout(sync.pollTimer);
     sync.controllers.forEach(function (c) { c.abort(); });
     sync.controllers.clear();
-    settleWaiters(new Error("Sync stopped"));
+    settleWaiters(new Error(tx("Sync stopped")));
   }
   function startSync() {
     if (!REMOTE || destroyed) return;
@@ -868,7 +986,7 @@
     if (!sync.token) {
       ensureSession().then(function (token) {
         if (token) scheduleFlush(0);
-        else settleWaiters(new Error("Not signed in to the review"));
+        else settleWaiters(new Error(tx("Not signed in to the review")));
       }, function () { networkFailure(); });
       return;
     }
@@ -916,7 +1034,7 @@
     sync.failures++;
     sync.offline = true;
     syncChanged();
-    settleWaiters(new Error("Offline — changes are queued and will sync later"));
+    settleWaiters(new Error(tx("Offline — changes are queued and will sync later")));
     scheduleFlush(backoffMs());
   }
   function handleResponse(op, r) {
@@ -935,7 +1053,7 @@
       // Re-exchange once; a second refusal holds the queue for the host.
       if (op.reauth) {
         sync.held = true; syncChanged();
-        settleWaiters(new Error("Not signed in to the review"));
+        settleWaiters(new Error(tx("Not signed in to the review")));
         if (authHook && typeof authHook.onUnauthorized === "function") { try { authHook.onUnauthorized(); } catch (e) {} }
         return;
       }
@@ -943,7 +1061,7 @@
       sync.token = null;
       ensureSession(true).then(function (token) {
         if (token) scheduleFlush(0);
-        else { sync.held = true; syncChanged(); settleWaiters(new Error("Not signed in to the review")); }
+        else { sync.held = true; syncChanged(); settleWaiters(new Error(tx("Not signed in to the review"))); }
       }, function () { networkFailure(); });
       return;
     }
@@ -960,7 +1078,7 @@
     if (status === 410) {
       dropOps(function (o) { return o.id === op.id; });
       forgetRecord(op.id);
-      if (op.t !== "del") toast("A comment you changed was already deleted.", { kind: "info", duration: 6000 });
+      if (op.t !== "del") toast(tx("A comment you changed was already deleted."), { kind: "info", duration: 6000 });
       afterSync();
       scheduleFlush(0);
       return;
@@ -973,7 +1091,7 @@
     } else {
       // 403 not_owner, 404, 413, 422…: the server will never accept this op.
       // Drop it and re-read so the UI shows what the server holds.
-      toast("The review server rejected a change (" + (data.error || "HTTP " + status) + ").", { kind: "error", duration: 6000 });
+      toast(tx("The review server rejected a change ({error}).", { error: data.error || "HTTP " + status }), { kind: "error", duration: 6000 });
       sync.etag = "";
       setTimeout(poll, 0);
     }
@@ -1079,10 +1197,10 @@
     dbWrite(d);
     writeMarks(marks);
     if (fresh) toast(isReviewAuthor()
-      ? fresh + " comment" + (fresh === 1 ? "" : "s") + " changed on this page"
-      : "The review owner updated " + fresh + " of your comments", { kind: "info", duration: 6000 });
+      ? tx("{count} comments changed on this page", { count: fresh })
+      : tx("The review owner updated {count} of your comments", { count: fresh }), { kind: "info", duration: 6000 });
     if (removed && !isReviewAuthor())
-      toast("The review owner removed " + removed + " of your comments", { kind: "info", duration: 6000 });
+      toast(tx("The review owner removed {count} of your comments", { count: removed }), { kind: "info", duration: 6000 });
     afterSync();
   }
 
@@ -1143,7 +1261,7 @@
     if (pageWatch.changed) return;
     pageWatch.changed = true;
     if (updatedEl) updatedEl.classList.add("an-show");
-    toast("This page was updated.", { kind: "info", duration: 12000, action: "Refresh", onAction: refreshPage });
+    toast(tx("This page was updated."), { kind: "info", duration: 12000, action: tx("Refresh"), onAction: refreshPage });
   }
   function hasUnsentDraft() {
     var found = false;
@@ -1151,7 +1269,7 @@
     return found;
   }
   function refreshPage() {
-    if (hasUnsentDraft() && !window.confirm("You have an unsent draft. Refresh anyway and lose it?")) return;
+    if (hasUnsentDraft() && !window.confirm(tx("You have an unsent draft. Refresh anyway and lose it?"))) return;
     location.reload();
   }
   function poll() {
@@ -1419,14 +1537,14 @@
     background: var(--an-surface-2); border-radius:10px; padding:8px 10px 8px 31px;
     font:13px var(--an-font); outline:none; color: var(--an-fg); transition:border-color .15s; }
   .an-search input:focus { border-color: var(--an-border-strong); }
-  .an-filters { display:flex; gap:6px; }
+  .an-filters { display:flex; flex-wrap:wrap; gap:6px; }
   .an-chip { padding:4px 11px; border-radius:20px; border:1px solid var(--an-border);
     background: var(--an-surface); cursor:pointer; color: var(--an-muted);
     font:500 12px var(--an-font); transition: all .15s; }
   .an-chip:hover { border-color: var(--an-border-strong); color: var(--an-fg); }
   .an-chip.an-on { background: var(--an-btn-bg); color: var(--an-btn-fg);
     border-color: var(--an-btn-bg); }
-  .an-sort { margin-left:auto; padding:3px 6px; border-radius:20px; border:1px solid var(--an-border);
+  .an-sort { margin-left:auto; max-width:100%; padding:3px 6px; border-radius:20px; border:1px solid var(--an-border);
     background: var(--an-surface); color: var(--an-muted); font:500 12px var(--an-font); cursor:pointer; }
   .an-sort:hover { border-color: var(--an-border-strong); color: var(--an-fg); }
   .an-list { flex:1; overflow-y:auto; padding:8px 12px 16px; }
@@ -2083,8 +2201,8 @@
   function makeMarkerInteractive(node, c, idx, verb) {
     node.setAttribute("role", "button");
     node.setAttribute("tabindex", "0");
-    node.setAttribute("aria-label", (verb || "Annotation") + " comment #" + idx +
-      ": " + (c.text || "no text").slice(0, 120));
+    node.setAttribute("aria-label", tx("{type} comment #{n}: {text}", {
+      type: verb || tx("Annotation"), n: idx, text: (c.text || tx("no text")).slice(0, 120) }));
     listen(node, "keydown", function (ev) {
       if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
         ev.preventDefault(); ev.stopPropagation(); focusComment(c.id, true);
@@ -2134,14 +2252,13 @@
   // among unanchored comments (see renderAll) so positioning stays O(1).
   function unanchoredPill(c, slot) {
     var idx = state.comments.indexOf(c) + 1;
-    var pill = el("div", { class: "an-unanchored-pill", title: "The quoted text for comment #" + idx +
-      " can’t be found (or appears multiple times), so it isn’t highlighted. Open the comment for details." },
-      [el("span", { html: ICONS.alert }), el("span", { text: "Moved or duplicated — #" + idx })]);
+    var pill = el("div", { class: "an-unanchored-pill", title: tx("The quoted text for comment #{n} can’t be found (or appears multiple times), so it isn’t highlighted. Open the comment for details.", { n: idx }) },
+      [el("span", { html: ICONS.alert }), el("span", { text: tx("Moved or duplicated — #{n}", { n: idx }) })]);
     pill.style.top = (16 + slot * 34 + window.scrollY) + "px";
     pill.style.left = "16px";
     pill.style.pointerEvents = "auto";
     listen(pill, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
-    makeMarkerInteractive(pill, c, idx, "Unanchored note");
+    makeMarkerInteractive(pill, c, idx, tx("Unanchored note"));
     pinLayer.appendChild(pill);
   }
 
@@ -2175,7 +2292,7 @@
             listen(m, "click", function (ev) {
               ev.stopPropagation(); focusComment(c.id, true);
             });
-            makeMarkerInteractive(m, c, state.comments.indexOf(c) + 1, "Highlight");
+            makeMarkerInteractive(m, c, state.comments.indexOf(c) + 1, tx("Highlight"));
             if (c.id === state.activeId) m.classList.add("an-active");
           });
         }
@@ -2217,7 +2334,7 @@
     tab.style.top = (box.y + 2) + "px";
     tab.title = c.text || "";
     listen(tab, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
-    makeMarkerInteractive(tab, c, idx, "Section");
+    makeMarkerInteractive(tab, c, idx, tx("Section"));
     pinLayer.appendChild(tab);
   }
 
@@ -2279,14 +2396,14 @@
     txt.textContent = viewportMismatch(g) ? "⚠" : idx;
     if (viewportMismatch(g)) {
       var badgeTitle = svgEl("title");
-      badgeTitle.textContent = "Drawn at " + g.vw + "px wide — positions may differ on this viewport";
+      badgeTitle.textContent = tx("Drawn at {width}px wide — positions may differ on this viewport", { width: g.vw });
       badge.appendChild(badgeTitle);
     }
     badge.appendChild(circ); badge.appendChild(txt);
     badge.style.cursor = "pointer";
     badge.style.pointerEvents = "all";
     listen(badge, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
-    makeMarkerInteractive(badge, c, idx, "Shape");
+    makeMarkerInteractive(badge, c, idx, tx("Shape"));
     overlay.appendChild(badge);
   }
 
@@ -2301,8 +2418,8 @@
     var badge = svgEl("g", {});
     var circ = svgEl("circle", { cx: bx, cy: by, r: badgeR, fill: "#f59e0b", stroke: "#fff", "stroke-width": 2, class: "an-badge-circle" });
     var title = svgEl("title");
-    title.textContent = "The element this comment points to no longer exists — it is not drawn in place.";
-    circ.setAttribute("title", "Anchor element missing");
+    title.textContent = tx("The element this comment points to no longer exists — it is not drawn in place.");
+    circ.setAttribute("title", tx("Anchor element missing"));
     var txt = svgEl("text", { x: bx, y: by + 4, "text-anchor": "middle", fill: "#fff",
       "font-size": "11", "font-weight": "700", "font-family": "Inter, sans-serif" });
     txt.textContent = idx;
@@ -2310,7 +2427,7 @@
     badge.style.cursor = "pointer";
     badge.style.pointerEvents = "all";
     listen(badge, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
-    makeMarkerInteractive(badge, c, idx, "Annotation (anchor missing)");
+    makeMarkerInteractive(badge, c, idx, tx("Annotation (anchor missing)"));
     overlay.appendChild(badge);
   }
 
@@ -2330,7 +2447,7 @@
     pin.style.top = (box.y + c.geom.y * box.h) + "px";
     pin.style.pointerEvents = "auto";
     listen(pin, "click", function (ev) { ev.stopPropagation(); focusComment(c.id, true); });
-    makeMarkerInteractive(pin, c, idx, "Pin");
+    makeMarkerInteractive(pin, c, idx, tx("Pin"));
     pinLayer.appendChild(pin);
   }
 
@@ -2360,10 +2477,10 @@
     ensureComposer();
     composerShownAt = performance.now();
     pendingDraft = draft;
-    var label = { highlight: "Highlight", shape: draft.geom && draft.geom.kind === "circle" ? "Circle" : "Rectangle", pin: "Pin", pen: "Sketch", block: "Section" }[draft.type] || "Note";
+    var label = { highlight: tx("Highlight"), shape: draft.geom && draft.geom.kind === "circle" ? tx("Circle") : tx("Rectangle"), pin: tx("Pin"), pen: tx("Sketch"), block: tx("Section") }[draft.type] || tx("Note");
     composer.innerHTML = "";
     composer.appendChild(el("div", { class: "an-ctitle" }, [
-      swatchDot(draft.color), document.createTextNode(label + " comment"),
+      swatchDot(draft.color), document.createTextNode(tx("{type} comment", { type: label })),
       state.author ? (function () {
         var w = el("span", { style: "margin-left:auto" });
         w.appendChild(avatarEl(state.author, 20));
@@ -2372,14 +2489,14 @@
     ]));
     if (draft.anchor && draft.anchor.exact)
       composer.appendChild(el("div", { class: "an-cquote", text: draft.anchor.exact }));
-    var ta = el("textarea", { class: "an-ta", rows: "3", placeholder: "Write your review…" });
+    var ta = el("textarea", { class: "an-ta", rows: "3", placeholder: tx("Write your review…") });
     composer.appendChild(ta);
-    var save = el("button", { class: "an-primary", text: "Comment" });
-    var cancel = el("button", { class: "an-ghost", text: "Cancel" });
+    var save = el("button", { class: "an-primary", text: tx("Comment") });
+    var cancel = el("button", { class: "an-ghost", text: tx("Cancel") });
     var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
     var isMac = /Mac|iPhone|iPad/i.test(plat);
     composer.appendChild(el("div", { class: "an-cfoot" }, [
-      el("span", { class: "an-ckbd", text: (isMac ? "⌘" : "Ctrl") + "↵ to post" }),
+      el("span", { class: "an-ckbd", text: (isMac ? "⌘" : "Ctrl") + tx("↵ to post") }),
       cancel, save,
     ]));
     listen(save, "click", function () {
@@ -2426,17 +2543,17 @@
   function askName(onDone) {
     if (document.getElementById("__an_namewrap")) return;
     var wrap = el("div", { id: "__an_namewrap" });
-    var input = el("input", { placeholder: "e.g. Jane Doe", value: state.author || "" });
-    var btn = el("button", { text: "Start reviewing" });
+    var input = el("input", { placeholder: tx("e.g. Jane Doe"), value: state.author || "" });
+    var btn = el("button", { text: tx("Start reviewing") });
     var kids = [
-      el("h3", { class: "an-nt", text: "Please provide your name" }),
-      el("p", { class: "an-nd", text: "Your name appears on every comment so collaborators know who said what. Saved on this device — you won't be asked again." }),
+      el("h3", { class: "an-nt", text: tx("Please provide your name") }),
+      el("p", { class: "an-nd", text: tx("Your name appears on every comment so collaborators know who said what. Saved on this device — you won't be asked again.") }),
     ];
     // Surface the author's note (data-note) up front so the reviewer knows
     // what to focus on before they start.
     if (state.note) {
       kids.push(el("div", { class: "an-nnote" }, [
-        el("span", { class: "an-nlbl", text: "What to review" }),
+        el("span", { class: "an-nlbl", text: tx("What to review") }),
         el("span", { text: state.note }),
       ]));
     }
@@ -2446,7 +2563,7 @@
     ensureHost().appendChild(wrap);
     var releaseTrap = trapFocus(wrap);
     function done() {
-      state.author = input.value.trim() || "Anonymous";
+      state.author = input.value.trim() || tx("Anonymous");
       store.set("an-author", state.author);
       releaseTrap();
       wrap.remove();
@@ -2748,9 +2865,9 @@
 
     bar = el("div", { id: "__an_bar", class: SIDE });
     var tools = [
-      ["cursor", "Browse", "V"], ["highlight", "Highlight text", "H"],
-      ["rect", "Rectangle", "R"], ["circle", "Circle", "C"],
-      ["pen", "Freehand", "D"], ["pin", "Pin", "P"],
+      ["cursor", tx("Browse"), "V"], ["highlight", tx("Highlight text"), "H"],
+      ["rect", tx("Rectangle"), "R"], ["circle", tx("Circle"), "C"],
+      ["pen", tx("Freehand"), "D"], ["pin", tx("Pin"), "P"],
     ];
     tools.forEach(function (t) {
       var tip = t[1] + "  ·  " + t[2];
@@ -2763,7 +2880,7 @@
     });
     bar.appendChild(el("div", { class: "an-sep" }));
 
-    var colorBtn = el("button", { id: "__an_colorbtn", "data-tip": "Color", title: "Color", "aria-label": "Color" });
+    var colorBtn = el("button", { id: "__an_colorbtn", "data-tip": tx("Color"), title: tx("Color"), "aria-label": tx("Color") });
     var colorDot = el("span", { class: "an-swdot" });
     colorDot.style.background = state.color;
     colorBtn.appendChild(colorDot);
@@ -2787,18 +2904,18 @@
     bar.appendChild(colorBtn);
     bar.appendChild(el("div", { class: "an-sep" }));
 
-    var listBtn = el("button", { class: "an-btn", "data-tip": "Comments  ·  A", title: "Comments  ·  A", "aria-label": "Comments", html: ICONS.list });
+    var listBtn = el("button", { class: "an-btn", "data-tip": tx("Comments  ·  A"), title: tx("Comments  ·  A"), "aria-label": tx("Comments"), html: ICONS.list });
     countBadge = el("span", { class: "an-count" }); countBadge.style.display = "none";
     listBtn.appendChild(countBadge);
     listen(listBtn, "click", togglePanel);
     bar.appendChild(listBtn);
 
-    var offBtn = el("button", { class: "an-btn", "data-tip": "Hide review tools  ·  O", title: "Hide review tools  ·  O", "aria-label": "Hide review tools", html: ICONS.hide });
+    var offBtn = el("button", { class: "an-btn", "data-tip": tx("Hide review tools  ·  O"), title: tx("Hide review tools  ·  O"), "aria-label": tx("Hide review tools"), html: ICONS.hide });
     listen(offBtn, "click", function () { setEnabled(false); });
     bar.appendChild(offBtn);
     root.appendChild(bar);
 
-    launchEl = el("button", { id: "__an_launch", class: SIDE, html: ICONS.bubble + "<span>Review</span>" });
+    launchEl = el("button", { id: "__an_launch", class: SIDE }, iconLabel(ICONS.bubble, tx("<span>Review</span>")));
     listen(launchEl, "click", function () {
       if (!state.author && !hasInvite() && !authHook) askName(function () { setEnabled(true); });
       else setEnabled(true);
@@ -2809,11 +2926,11 @@
     root.appendChild(hintEl);
 
     helpEl = el("div", { id: "__an_help", class: SIDE }, [
-      el("h3", { text: "Keyboard shortcuts" }),
+      el("h3", { text: tx("Keyboard shortcuts") }),
     ]);
-    [["V", "Browse"], ["H", "Highlight"], ["R", "Rectangle"], ["C", "Circle"],
-     ["D", "Freehand"], ["P", "Pin"], ["A", "Comments panel"], ["O", "Show / hide tools"],
-     ["Esc", "Cancel"], ["?", "This card"]].forEach(function (row) {
+    [["V", tx("Browse")], ["H", tx("Highlight")], ["R", tx("Rectangle")], ["C", tx("Circle")],
+     ["D", tx("Freehand")], ["P", tx("Pin")], ["A", tx("Comments panel")], ["O", tx("Show / hide tools")],
+     ["Esc", tx("Cancel")], ["?", tx("This card")]].forEach(function (row) {
       helpEl.appendChild(el("div", { class: "an-krow" }, [
         el("span", { text: row[1] }), el("kbd", { text: row[0] }),
       ]));
@@ -2822,23 +2939,23 @@
 
     panel = el("div", { id: "__an_panel" });
     var header = el("div", { class: "an-ph" }, [
-      el("h2", { text: "Comments" }),
+      el("h2", { text: tx("Comments") }),
       el("span", { class: "an-pcount", id: "__an_sub", text: "0" }),
-      el("button", { class: "an-hbtn", html: ICONS.upload, title: "Import comments from a JSON file", "aria-label": "Import comments from a JSON file", onclick: function (e) { e.stopPropagation(); pickImportFile(); } }),
-      el("button", { class: "an-hbtn", html: ICONS.download, title: "Download comments as JSON", "aria-label": "Download comments as JSON", onclick: function (e) { e.stopPropagation(); exportComments(); } }),
-      el("button", { class: "an-x", html: "&times;", "aria-label": "Close comments panel", onclick: closePanel }),
+      el("button", { class: "an-hbtn", html: ICONS.upload, title: tx("Import comments from a JSON file"), "aria-label": tx("Import comments from a JSON file"), onclick: function (e) { e.stopPropagation(); pickImportFile(); } }),
+      el("button", { class: "an-hbtn", html: ICONS.download, title: tx("Download comments as JSON"), "aria-label": tx("Download comments as JSON"), onclick: function (e) { e.stopPropagation(); exportComments(); } }),
+      el("button", { class: "an-x", html: "&times;", "aria-label": tx("Close comments panel"), onclick: closePanel }),
     ]);
     var search = el("div", { class: "an-search" }, [
       (function () { var s = el("span", { html: ICONS.search }); return s.firstChild; })(),
     ]);
-    var searchInput = el("input", { placeholder: "Search comments…" });
+    var searchInput = el("input", { placeholder: tx("Search comments…") });
     listen(searchInput, "input", function () {
       state.query = searchInput.value.toLowerCase();
       renderPanel();
     });
     search.appendChild(searchInput);
     var filters = el("div", { class: "an-filters" });
-    [["open", "Open"], ["resolved", "Resolved"], ["all", "All"]].forEach(function (f) {
+    [["open", tx("Open")], ["resolved", tx("Resolved")], ["all", tx("All")]].forEach(function (f) {
       var ch = el("span", { class: "an-chip" + (state.filter === f[0] ? " an-on" : ""), "data-f": f[0], text: f[1] });
       listen(ch, "click", function () {
         state.filter = f[0];
@@ -2849,7 +2966,7 @@
       });
       filters.appendChild(ch);
     });
-    var sortSel = el("select", { class: "an-sort", id: "__an_sort", title: "Sort comments", "aria-label": "Sort comments" });
+    var sortSel = el("select", { class: "an-sort", id: "__an_sort", title: tx("Sort comments"), "aria-label": tx("Sort comments") });
     Object.keys(SORTS).forEach(function (k) {
       var o = el("option", { value: k, text: SORTS[k] });
       if (k === state.sort) o.selected = true;
@@ -2865,8 +2982,8 @@
     noteEl = el("div", { id: "__an_note" });
     updatedEl = el("div", { id: "__an_updated", role: "status" }, [
       el("span", { html: ICONS.info }),
-      el("span", { text: "This page was updated." }),
-      el("button", { text: "Refresh", onclick: refreshPage }),
+      el("span", { text: tx("This page was updated.") }),
+      el("button", { text: tx("Refresh"), onclick: refreshPage }),
     ]);
     listEl = el("div", { class: "an-list", id: "__an_list" });
     footEl = el("div", { id: "__an_foot" });
@@ -2976,7 +3093,7 @@
     return null;
   }
   function setupBlockPlus() {
-    plusBtn = el("div", { id: "__an_plus", title: "Comment on this section",
+    plusBtn = el("div", { id: "__an_plus", title: tx("Comment on this section"),
       html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>' });
     ensureHost().appendChild(plusBtn);
     listen(plusBtn, "click", function (e) {
@@ -3085,7 +3202,7 @@
       if (root) root.style.display = "none";
       if (launchEl) {
         var n = state.comments.filter(function (c) { return !c.resolved; }).length;
-        launchEl.querySelector("span").textContent = n ? "Review (" + n + ")" : "Review";
+        launchEl.querySelector("span").textContent = n ? tx("Review ({count})", { count: n }) : tx("Review");
         launchEl.classList.add("an-show");
       }
     }
@@ -3098,16 +3215,15 @@
     });
     var drawingTool = t === "rect" || t === "circle" || t === "pen" || t === "pin";
     document.body.classList.toggle("an-drawing", drawingTool);
-    var hints = { highlight: "Select any text to highlight & comment",
-      rect: "Drag to draw a rectangle", circle: "Drag to draw a circle",
-      pen: "Draw freehand — release to comment", pin: "Click anywhere to drop a pin" };
+    var hints = { highlight: tx("Select any text to highlight & comment"),
+      rect: tx("Drag to draw a rectangle"), circle: tx("Drag to draw a circle"),
+      pen: tx("Draw freehand — release to comment"), pin: tx("Click anywhere to drop a pin") };
     if (hints[t]) showHint(hints[t]); else hideHint();
   }
   function showHint(txt) {
     hintEl.innerHTML = "";
     hintEl.appendChild(document.createTextNode(txt + " "));
-    hintEl.appendChild(el("kbd", { text: "Esc" }));
-    hintEl.appendChild(document.createTextNode(" to cancel"));
+    tNodes("{key} to cancel", { key: el("kbd", { text: "Esc" }) }).forEach(function (n) { hintEl.appendChild(n); });
     hintEl.classList.add("an-show");
   }
   function hideHint() { hintEl.classList.remove("an-show"); }
@@ -3160,7 +3276,7 @@
     if (sub) sub.textContent = String(state.comments.length);
   }
 
-  var TYPE_LABEL = { highlight: "Highlight", shape: "Shape", pin: "Pin", pen: "Sketch", note: "Note", block: "Section" };
+  var TYPE_LABEL = { highlight: tx("Highlight"), shape: tx("Shape"), pin: tx("Pin"), pen: tx("Sketch"), note: tx("Note"), block: tx("Section") };
   function visibleComments(unread) {
     unread = unread || {};
     return state.comments.filter(function (c) {
@@ -3233,14 +3349,14 @@
     var unread = unreadIds();
     var list = sortedForPanel(visibleComments(unread));
     if (!list.length) {
-      var msg = state.query
-        ? "No comments match “" + esc(state.query) + "”."
+      var emptyBody = state.query
+        ? el("div", { text: tx("No comments match “{query}”.", { query: state.query }) })
         : state.filter === "resolved"
-          ? "Nothing resolved yet."
-          : "No comments yet.<br>Select any text, or pick a tool from the toolbar — try <kbd>H</kbd> highlight or <kbd>P</kbd> pin.";
+          ? el("div", { text: tx("Nothing resolved yet.") })
+          : el("div", {}, richHintNodes(tx("No comments yet.<br>Select any text, or pick a tool from the toolbar — try <kbd>H</kbd> highlight or <kbd>P</kbd> pin.")));
       listEl.appendChild(el("div", { class: "an-empty" }, [
         el("div", { class: "an-eicon", html: ICONS.bubble }),
-        el("div", { html: msg }),
+        emptyBody,
       ]));
       updateCount();
       renderFooter();
@@ -3251,27 +3367,27 @@
       var card = el("div", { class: "an-card" + (c.id === state.activeId ? " an-active" : "") + (c.resolved ? " an-resolved" : ""), "data-id": c.id });
       var meta = el("div", { class: "an-cmeta" }, [
         avatarEl(c.author),
-        el("span", { class: "an-author", text: c.author || "Anonymous" }),
+        el("span", { class: "an-author", text: c.author || tx("Anonymous") }),
         el("span", { class: "an-tag" }, [
           (function(){ var d = el("span",{class:"an-dot"}); d.style.background=c.color; return d; })(),
           document.createTextNode("#" + idx + " " + (TYPE_LABEL[c.type] || c.type)),
         ]),
-        c.status === "resolved" ? el("span", { class: "an-rbadge", html: ICONS.check + "<span>Resolved</span>" })
+        c.status === "resolved" ? el("span", { class: "an-rbadge" }, iconLabel(ICONS.check, tx("<span>Resolved</span>")))
           : c.status !== "open" && STATUSES[c.status] ? el("span", { class: "an-sbadge an-s-" + c.status, text: STATUSES[c.status] }) : null,
         el("span", { class: "an-when", text: fmtTime(c.createdAt) }),
       ]);
       card.appendChild(meta);
       if (unread[c.id]) {
         card.classList.add("an-unread");
-        card.appendChild(el("button", { class: "an-newpill", title: "Mark as seen", text: "Updated · mark as seen", onclick: function (e) {
+        card.appendChild(el("button", { class: "an-newpill", title: tx("Mark as seen"), text: tx("Updated · mark as seen"), onclick: function (e) {
           e.stopPropagation(); acknowledge(c.id); renderPanel();
         } }));
       }
       if (c.assignee)
-        card.appendChild(el("div", { class: "an-assignee", text: "Assigned to " + c.assignee.name }));
+        card.appendChild(el("div", { class: "an-assignee", text: tx("Assigned to {name}", { name: c.assignee.name }) }));
       if (c.resolved)
-        card.appendChild(el("div", { class: "an-disposal", text: STATUSES[c.status] +
-          (c.resolvedBy ? " by " + whoIs(c, c.resolvedBy) : "") + (c.resolvedAt ? " · " + fmtTime(c.resolvedAt) : "") }));
+        card.appendChild(el("div", { class: "an-disposal", text: (c.resolvedBy ? tx("{status} by {name}", { status: STATUSES[c.status], name: whoIs(c, c.resolvedBy) }) : STATUSES[c.status]) +
+          (c.resolvedAt ? " · " + fmtTime(c.resolvedAt) : "") }));
       if (c.type === "highlight" && c.anchor && c.anchor.exact)
         card.appendChild(el("div", { class: "an-quote", text: '“' + c.anchor.exact + '”' }));
       var bodyEl = el("div", { class: "an-body", text: c.text || "" });
@@ -3290,7 +3406,7 @@
           ]);
           if (isMine(r)) {
             var rAct = el("span", { style: "display:flex;gap:4px;flex:none;margin-left:6px" });
-            var rDel = el("button", { class: "an-mini an-danger", html: ICONS.trash, title: "Delete reply" });
+            var rDel = el("button", { class: "an-mini an-danger", html: ICONS.trash, title: tx("Delete reply") });
             listen(rDel, "click", function (e) {
               e.stopPropagation();
               var updated = patchComment(c.id, { deleteReply: r.id });
@@ -3305,13 +3421,13 @@
       }
 
       var rbox = el("div", { class: "an-replybox" });
-      var rin = el("textarea", { class: "an-ta", rows: "2", placeholder: "Reply… (Ctrl+↵ to post)" });
+      var rin = el("textarea", { class: "an-ta", rows: "2", placeholder: tx("Reply… (Ctrl+↵ to post)") });
       rbox.appendChild(rin);
-      var rsend = el("button", { class: "an-primary", style: "margin-top:6px;align-self:flex-end", text: "Reply" });
+      var rsend = el("button", { class: "an-primary", style: "margin-top:6px;align-self:flex-end", text: tx("Reply") });
       rbox.appendChild(rsend);
       function submitReply() {
         if (!rin.value.trim()) return;
-        var reply = { id: uid(), author: state.author || "Anonymous", text: rin.value.trim(), createdAt: new Date().toISOString() };
+        var reply = { id: uid(), author: state.author || tx("Anonymous"), text: rin.value.trim(), createdAt: new Date().toISOString() };
         var updated = patchComment(c.id, { reply: reply });
         if (!updated) return;
         // patchComment refuses the reply once the thread hits MAX_REPLIES but
@@ -3319,7 +3435,7 @@
         // the user's draft or pretend the reply was saved.
         var added = updated.replies.some(function (r) { return r.id === reply.id; });
         if (!added) {
-          toast("This thread has reached its reply limit.", { kind: "error" });
+          toast(tx("This thread has reached its reply limit."), { kind: "error" });
           return;
         }
         rin.value = ""; mergeComment(updated); renderPanel();
@@ -3333,7 +3449,7 @@
 
       var ebox = el("div", { class: "an-editbox" });
       var eta = el("textarea", { class: "an-ta", rows: "2" });
-      var esave = el("button", { class: "an-primary", text: "Save" });
+      var esave = el("button", { class: "an-primary", text: tx("Save") });
       ebox.appendChild(eta);
       ebox.appendChild(el("div", { style: "display:flex;justify-content:flex-end" }, [esave]));
       listen(eta, "keydown", function (e) {
@@ -3350,33 +3466,33 @@
       var hbox = el("div", { class: "an-history" });
       if (historyOpen[c.id]) { hbox.classList.add("an-show"); fillHistory(c, hbox); }
       var act = el("div", { class: "an-cact" }, [
-        el("button", { class: "an-mini", html: ICONS.reply + "<span>Reply</span>", onclick: function (e) {
+        el("button", { class: "an-mini", onclick: function (e) {
           e.stopPropagation(); rbox.classList.toggle("an-show"); rin.focus();
-        } }),
-        el("button", { class: "an-mini", html: (c.resolved ? "" : ICONS.check) + "<span>" + (c.resolved ? "Reopen" : "Resolve") + "</span>", onclick: function (e) {
+        } }, iconLabel(ICONS.reply, tx("<span>Reply</span>"))),
+        el("button", { class: "an-mini", onclick: function (e) {
           e.stopPropagation();
           var updated = patchComment(c.id, { resolved: !c.resolved });
           if (updated) { mergeComment(updated); renderAll(); renderPanel(); }
-        } }),
+        } }, iconLabel(c.resolved ? "" : ICONS.check, c.resolved ? tx("Reopen") : tx("Resolve"))),
         !REMOTE || isReviewAuthor() ? statusSelect(c) : null,
         assignButton(c),
-        isMine(c) ? el("button", { class: "an-mini", html: ICONS.edit + "<span>Edit</span>", onclick: function (e) {
+        isMine(c) ? el("button", { class: "an-mini", onclick: function (e) {
           e.stopPropagation();
           eta.value = c.text || "";
           ebox.classList.toggle("an-show");
           eta.focus();
-        } }) : null,
-        el("button", { class: "an-mini an-histbtn", text: "History", "aria-expanded": historyOpen[c.id] ? "true" : "false", onclick: function (e) {
+        } }, iconLabel(ICONS.edit, tx("<span>Edit</span>"))) : null,
+        el("button", { class: "an-mini an-histbtn", text: tx("History"), "aria-expanded": historyOpen[c.id] ? "true" : "false", onclick: function (e) {
           e.stopPropagation();
           historyOpen[c.id] = !historyOpen[c.id];
           if (historyOpen[c.id]) { hbox.classList.add("an-show"); fillHistory(c, hbox); }
           else { delete historyOpen[c.id]; hbox.classList.remove("an-show"); }
           this.setAttribute("aria-expanded", historyOpen[c.id] ? "true" : "false");
         } }),
-        el("button", { class: "an-mini", html: ICONS.link, title: "Copy link to this comment", onclick: function (e) {
+        el("button", { class: "an-mini", html: ICONS.link, title: tx("Copy link to this comment"), onclick: function (e) {
           e.stopPropagation(); copyLink(c.id);
         } }),
-        canDelete(c) ? el("button", { class: "an-mini an-danger", html: ICONS.trash, title: "Delete", onclick: function (e) {
+        canDelete(c) ? el("button", { class: "an-mini an-danger", html: ICONS.trash, title: tx("Delete"), onclick: function (e) {
           e.stopPropagation(); deleteComment(c);
         } }) : null,
       ]);
@@ -3398,11 +3514,11 @@
   // Display name for a reviewer id seen on a comment. Anyone other than
   // the reviewer who can touch a reviewer's comment is a review author.
   function whoIs(c, id) {
-    if (id && id === state.authorId) return "you";
+    if (id && id === state.authorId) return tx("you");
     if (c.authorId === id) return c.author;
     if (c.assignee && c.assignee.id === id) return c.assignee.name;
     for (var i = c.replies.length - 1; i >= 0; i--) if (c.replies[i].authorId === id) return c.replies[i].author;
-    return "the review owner";
+    return tx("the review owner");
   }
 
   // HISTORY — a comment's lifecycle, oldest first. With a backend it is the
@@ -3419,18 +3535,25 @@
   }
   function describeEvent(e) {
     var mine = e.by && (e.by.id ? e.by.id === state.authorId : !state.authorId && e.by.name === state.author);
-    var who = !e.by ? "" : mine ? "You" : e.by.name || "Someone";
     var label = function (s) { return STATUSES[s] || s; };
-    var what = {
-      created: "raised this comment",
-      edited: "edited the comment",
-      status: e.from ? "changed status: " + label(e.from) + " → " + label(e.to) : "marked it " + label(e.to),
-      assigned: e.to ? "assigned it to " + e.to.name : "removed the assignee",
-      replied: "replied",
-      reply_deleted: "deleted a reply",
-      deleted: "deleted the comment",
-    }[e.kind] || e.kind;
-    return (who ? who + " " : "") + (who ? what : what.charAt(0).toUpperCase() + what.slice(1));
+    var vars = { who: !e.by ? "" : mine ? tx("You") : e.by.name || tx("Someone"), name: e.to && e.to.name, from: label(e.from), to: label(e.to), status: label(e.to) };
+    // Whole sentences, because the verb can depend on the person: [no person, you, someone else].
+    var line = {
+      created: [tx("raised this comment"), tx("You raised this comment"), tx("{who} raised this comment", vars)],
+      edited: [tx("edited the comment"), tx("You edited the comment"), tx("{who} edited the comment", vars)],
+      status: e.from
+        ? [tx("changed status: {from} → {to}", vars), tx("You changed status: {from} → {to}", vars), tx("{who} changed status: {from} → {to}", vars)]
+        : [tx("marked it {status}", vars), tx("You marked it {status}", vars), tx("{who} marked it {status}", vars)],
+      assigned: e.to
+        ? [tx("assigned it to {name}", vars), tx("You assigned it to {name}", vars), tx("{who} assigned it to {name}", vars)]
+        : [tx("removed the assignee"), tx("You removed the assignee"), tx("{who} removed the assignee", vars)],
+      replied: [tx("replied"), tx("You replied"), tx("{who} replied", vars)],
+      reply_deleted: [tx("deleted a reply"), tx("You deleted a reply"), tx("{who} deleted a reply", vars)],
+      deleted: [tx("deleted the comment"), tx("You deleted the comment"), tx("{who} deleted the comment", vars)],
+    }[e.kind];
+    if (e.by) return !line ? vars.who + " " + e.kind : mine ? line[1] : line[2];
+    var bare = line ? line[0] : e.kind;
+    return bare.charAt(0).toUpperCase() + bare.slice(1);
   }
   function drawHistory(box, events, note) {
     box.innerHTML = "";
@@ -3447,19 +3570,19 @@
   function fillHistory(c, box) {
     var stamp = REMOTE ? serverStamps(dbRead())[c.id] : null;
     if (!REMOTE || !stamp || !sync.token) {
-      drawHistory(box, derivedHistory(c), REMOTE ? "Full history appears once this comment is saved to the review." : "");
+      drawHistory(box, derivedHistory(c), REMOTE ? tx("Full history appears once this comment is saved to the review.") : "");
       return;
     }
     var cached = historyCache[c.id];
     if (cached && cached.stamp === stamp) { drawHistory(box, cached.events); return; }
-    drawHistory(box, derivedHistory(c), "Loading full history…");
+    drawHistory(box, derivedHistory(c), tx("Loading full history…"));
     apiFetch("GET", "/comments/" + encodeURIComponent(c.id) + "/activity").then(function (r) {
       if (destroyed || !r.data || !Array.isArray(r.data.events)) throw new Error("unavailable");
       var events = r.data.events.filter(function (e) { return e && typeof e.kind === "string" && typeof e.at === "string"; });
       historyCache[c.id] = { stamp: stamp, events: events };
       if (box.isConnected) drawHistory(box, events);
     }).catch(function () {
-      if (!destroyed && box.isConnected) drawHistory(box, derivedHistory(c), "Showing a summary — the full history could not be loaded.");
+      if (!destroyed && box.isConnected) drawHistory(box, derivedHistory(c), tx("Showing a summary — the full history could not be loaded."));
     });
   }
 
@@ -3477,7 +3600,7 @@
     return updated;
   }
   function statusSelect(c) {
-    var select = el("select", { class: "an-status", "aria-label": "Status", title: "Status" });
+    var select = el("select", { class: "an-status", "aria-label": tx("Status"), title: tx("Status") });
     Object.keys(STATUSES).forEach(function (key) {
       var option = el("option", { value: key, text: STATUSES[key] });
       if (key === c.status) option.selected = true;
@@ -3489,10 +3612,10 @@
   }
   function assignButton(c) {
     if (!isReviewAuthor()) return null;
-    var me = { id: state.authorId, name: state.author || "Anonymous" };
+    var me = { id: state.authorId, name: state.author || tx("Anonymous") };
     var mineNow = c.assignee && (c.assignee.id && me.id ? c.assignee.id === me.id : c.assignee.name === me.name);
-    return el("button", { class: "an-mini", text: mineNow ? "Unassign" : "Assign to me",
-      title: mineNow ? "Stop working on this" : "Take this on", onclick: function (e) {
+    return el("button", { class: "an-mini", text: mineNow ? tx("Unassign") : tx("Assign to me"),
+      title: mineNow ? tx("Stop working on this") : tx("Take this on"), onclick: function (e) {
         e.stopPropagation(); setCommentAssignee(c.id, mineNow ? null : me);
       } });
   }
@@ -3537,10 +3660,10 @@
     var site = !!(options && options.scope === "site");
     // A synced review's pages live on the backend; this browser only caches
     // the pages it has visited, so a site file from it would be incomplete.
-    if (site && REMOTE) { toast("This review keeps every page on the server — download one page at a time", { kind: "info" }); return; }
+    if (site && REMOTE) { toast(tx("This review keeps every page on the server — download one page at a time"), { kind: "info" }); return; }
     var payload = buildExportPayload(false, site ? "site" : "page");
     if (!payload) {
-      toast(site ? "No comments in this project to export" : "No comments on this page to export", { kind: "info" });
+      toast(site ? tx("No comments in this project to export") : tx("No comments on this page to export"), { kind: "info" });
       return;
     }
     var comments = payload.comments;
@@ -3549,8 +3672,8 @@
     var stamp = new Date().toISOString().slice(0, 10);
     downloadJSON(payload, "annotate-" + slug + "-" + stamp + ".json");
     var pages = site ? pageCount(comments) : 1;
-    toast("Exported " + comments.length + " comment" + (comments.length === 1 ? "" : "s") +
-      (pages > 1 ? " across " + pages + " pages" : ""), { kind: "success" });
+    var vars = { count: comments.length, pages: pages };
+    toast(pages > 1 ? tx("Exported {count} comments across {pages} pages", vars) : tx("Exported {count} comments", vars), { kind: "success" });
   }
 
   // With a backend, submit means "every queued change is acknowledged";
@@ -3559,10 +3682,10 @@
     if (!REMOTE) return submitFeedback();
     return flushAll().then(function () {
       if (CFG.postUrl) return submitFeedback();
-      if (!destroyed) toast("All changes saved to the review", { kind: "success" });
+      if (!destroyed) toast(tx("All changes saved to the review"), { kind: "success" });
       return buildExportPayload(true);
     }, function (error) {
-      if (!destroyed) toast("Could not save to the review: " + error.message, { kind: "error", duration: 8000 });
+      if (!destroyed) toast(tx("Could not save to the review: {error}", { error: error.message }), { kind: "error", duration: 8000 });
       throw error;
     });
   }
@@ -3574,18 +3697,18 @@
     var endpoint;
     try { endpoint = new URL(CFG.postUrl, location.href); } catch (e) {}
     if (!CFG.postUrl || !endpoint || !/^https?:$/.test(endpoint.protocol)) return Promise.reject(new Error("Configure an HTTP(S) postUrl first"));
-    if (!payload) { toast("No comments to send yet", { kind: "info" }); return Promise.reject(new Error("No comments to send")); }
+    if (!payload) { toast(tx("No comments to send yet"), { kind: "info" }); return Promise.reject(new Error(tx("No comments to send"))); }
     postController = window.AbortController ? new window.AbortController() : null;
     var timeout = setTimeout(function () { if (postController) postController.abort(); }, 30000);
-    toast("Sending feedback…", { kind: "info" });
+    toast(tx("Sending feedback…"), { kind: "info" });
     submitting = window.fetch(endpoint.href, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload), credentials: CFG.credentials, signal: postController ? postController.signal : undefined })
       .then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
-        if (!destroyed) toast("Feedback sent", { kind: "success" });
+        if (!destroyed) toast(tx("Feedback sent"), { kind: "success" });
         return payload;
       }).catch(function (error) {
-        if (!destroyed) toast("Could not send feedback: " + error.message + ". Your comments are still saved locally.", { kind: "error", duration: 8000 });
+        if (!destroyed) toast(tx("Could not send feedback: {error}. Your comments are still saved locally.", { error: error.message }), { kind: "error", duration: 8000 });
         throw error;
       }).finally(function () { clearTimeout(timeout); submitting = null; postController = null; });
     return submitting;
@@ -3594,10 +3717,10 @@
   function copyComments() {
     var payload = buildExportPayload();
     if (!payload) {
-      toast("No comments on this page to copy", { kind: "info" });
+      toast(tx("No comments on this page to copy"), { kind: "info" });
       return;
     }
-    copyText(JSON.stringify(payload, null, 2), "Comments copied as JSON");
+    copyText(JSON.stringify(payload, null, 2), tx("Comments copied as JSON"));
   }
 
   function pickImportFile() {
@@ -3613,10 +3736,10 @@
         if (destroyed) return;
         var data;
         try { data = JSON.parse(reader.result); }
-        catch (e) { toast("That file isn’t valid JSON", { kind: "error" }); return; }
+        catch (e) { toast(tx("That file isn’t valid JSON"), { kind: "error" }); return; }
         importComments(data);
       };
-      reader.onerror = function () { if (destroyed) return; toast("Couldn’t read that file", { kind: "error" }); };
+      reader.onerror = function () { if (destroyed) return; toast(tx("Couldn’t read that file"), { kind: "error" }); };
       reader.readAsText(f);
     });
     inp.click();
@@ -3682,14 +3805,14 @@
   }
   function importComments(data) {
     var incoming = data && Array.isArray(data.comments) ? data.comments : null;
-    if (!incoming) { toast("No comments found in that file", { kind: "error" }); return; }
+    if (!incoming) { toast(tx("No comments found in that file"), { kind: "error" }); return; }
     if (incoming.length > MAX_EXPORT_COMMENTS) {
-      toast("That file has too many comments to import", { kind: "error" }); return;
+      toast(tx("That file has too many comments to import"), { kind: "error" }); return;
     }
     var site = data.scope === "site";
     // Warn if a page export came from a different page
     if (!site && data.page && data.page !== PAGE)
-      toast("These comments were from a different page — positions may not match.", { kind: "info", duration: 6000 });
+      toast(tx("These comments were from a different page — positions may not match."), { kind: "info", duration: 6000 });
     // Existing IDs span the WHOLE project (all pages), not just the current
     // route — so importing one page's export onto another page cannot create
     // colliding ids that allow cross-page edits/deletes.
@@ -3707,7 +3830,7 @@
       prepared.push(copy);
     });
     if (!prepared.length) {
-      toast(skipped ? "Nothing new to import (" + skipped + " invalid or already present)" : "Nothing new to import", { kind: skipped ? "error" : "info" });
+      toast(skipped ? tx("Nothing new to import ({skipped} invalid or already present)", { skipped: skipped }) : tx("Nothing new to import"), { kind: skipped ? "error" : "info" });
       return;
     }
     var d = dbRead();
@@ -3719,10 +3842,11 @@
     }
     prepared.forEach(function (c) { remotePut(c, ["*"]); });
     loadData();
-    var ok = prepared.length + (skipped ? " (" + skipped + " skipped)" : "");
     var pages = site ? pageCount(prepared) : 1;
-    toast("Imported " + ok + " comment" + (prepared.length === 1 ? "" : "s") +
-      (pages > 1 ? " across " + pages + " pages" : ""), { kind: "success" });
+    var vars = { count: prepared.length, skipped: skipped, pages: pages };
+    toast(skipped
+      ? (pages > 1 ? tx("Imported {count} ({skipped} skipped) comments across {pages} pages", vars) : tx("Imported {count} ({skipped} skipped) comments", vars))
+      : (pages > 1 ? tx("Imported {count} comments across {pages} pages", vars) : tx("Imported {count} comments", vars)), { kind: "success" });
   }
   // A site file's page keys carry the exporting project's prefix. Re-key
   // them to this project so the same site imports under any project name;
@@ -3737,10 +3861,10 @@
 
   function copyLink(id) {
     var link = location.origin + location.pathname + location.search + "#an=" + id;
-    function ok() { toast("Link copied to clipboard", { kind: "success" }); }
+    function ok() { toast(tx("Link copied to clipboard"), { kind: "success" }); }
     if (navigator.clipboard && navigator.clipboard.writeText)
-      navigator.clipboard.writeText(link).then(ok, function () { prompt("Copy link:", link); });
-    else prompt("Copy link:", link);
+      navigator.clipboard.writeText(link).then(ok, function () { prompt(tx("Copy link:"), link); });
+    else prompt(tx("Copy link:"), link);
   }
 
   // delete with undo — persist the deletion immediately (so a reload in the
@@ -3752,8 +3876,8 @@
     pendingDeletes[c.id] = c;
     removeComment(c.id, UNDO_MS); // persist the deletion now; the server copy waits out the undo window
     renderAll(); renderPanel();
-    toast("Comment deleted", {
-      kind: "info", action: "Undo", duration: 5000,
+    toast(tx("Comment deleted"), {
+      kind: "info", action: tx("Undo"), duration: 5000,
       onAction: function () {
         // Idempotent: only the first activation of Undo restores. A second
         // click (or a stale activation) must no-op instead of re-inserting.
@@ -3796,7 +3920,7 @@
       noteEl.innerHTML = "";
       noteEl.appendChild(el("span", { html: ICONS.info }).firstChild);
       noteEl.appendChild(el("span", {}, [
-        el("span", { class: "an-nlbl", text: "What to review: " }),
+        el("span", { class: "an-nlbl", text: tx("What to review: ") }),
         document.createTextNode(state.note),
       ]));
       noteEl.classList.add("an-show");
@@ -3815,34 +3939,33 @@
     footEl.appendChild(el("div", { class: "an-localnote" + (sync.refusal || apiWarn ? " an-refused" : REMOTE && syncNow.state === "idle" ? " an-synced" : "") }, [
       el("span", { html: sync.refusal || apiWarn ? ICONS.alert : REMOTE && syncNow.state === "idle" ? ICONS.check : ICONS.info }),
       REMOTE ? el("span", { id: "__an_syncnote", "data-state": syncNow.state, role: "status", text: SYNC_TEXT[syncNow.state] })
-        : el("span", { id: "__an_localnote", role: "status", text: sync.refusal ? sync.refusal + " " + KEEP_LOCAL : apiWarn ? API_PROBLEM + " Comments are saved in this browser only." : canShare
-        ? "Saved in this browser. Download or share to send your comments."
-        : "Saved in this browser. Download to send your comments." }),
+        : el("span", { id: "__an_localnote", role: "status", text: sync.refusal ? sync.refusal + " " + KEEP_LOCAL : apiWarn ? API_PROBLEM + " " + tx("Comments are saved in this browser only.") : canShare
+        ? tx("Saved in this browser. Download or share to send your comments.")
+        : tx("Saved in this browser. Download to send your comments.") }),
     ]));
-    if (REMOTE) footEl.appendChild(el("div", { class: "an-exportlbl", text: "Keep a copy" }));
+    if (REMOTE) footEl.appendChild(el("div", { class: "an-exportlbl", text: tx("Keep a copy") }));
     footEl.appendChild(el("div", { class: "an-footrow" + (canShare ? " an-four" : "") }, [
       // The pulse asks for action; in a synced review there is none to take.
-      el("button", { class: "an-fbtn" + (n && !REMOTE ? " an-pulse" : ""), title: "Download comments as JSON", html: ICONS.download + "<span>Download</span>", onclick: exportComments }),
-      el("button", { class: "an-fbtn", title: "Copy comments as JSON", "aria-label": "Copy comments as JSON", html: ICONS.copy + "<span>Copy</span>", onclick: copyComments }),
-      CFG.postUrl ? el("button", { class: "an-fbtn", text: "Send feedback", onclick: function () { submitAll().catch(function () {}); } }) : null,
-      canShare ? el("button", { class: "an-fbtn", title: "Send comments to " + state.share, html: ICONS.share + "<span>Share</span>", onclick: shareComments }) : null,
-      el("button", { class: "an-fbtn", html: ICONS.upload + "<span>Import</span>", onclick: pickImportFile }),
+      el("button", { class: "an-fbtn" + (n && !REMOTE ? " an-pulse" : ""), title: tx("Download comments as JSON"), onclick: exportComments }, iconLabel(ICONS.download, tx("<span>Download</span>"))),
+      el("button", { class: "an-fbtn", title: tx("Copy comments as JSON"), "aria-label": tx("Copy comments as JSON"), onclick: copyComments }, iconLabel(ICONS.copy, tx("<span>Copy</span>"))),
+      CFG.postUrl ? el("button", { class: "an-fbtn", text: tx("Send feedback"), onclick: function () { submitAll().catch(function () {}); } }) : null,
+      canShare ? el("button", { class: "an-fbtn", title: tx("Send comments to {dest}", { dest: state.share }), onclick: shareComments }, iconLabel(ICONS.share, tx("<span>Share</span>"))) : null,
+      el("button", { class: "an-fbtn", onclick: pickImportFile }, iconLabel(ICONS.upload, tx("<span>Import</span>"))),
     ]));
     if (!REMOTE) {
       var all = projectComments(), pages = pageCount(all);
       if (all.length > n && pages > 1) footEl.appendChild(el("button", {
         class: "an-sitebtn", "data-action": "download-site",
-        title: "Download the comments from every page of this site as one JSON file",
-        html: ICONS.download + "<span>All pages (" + all.length + " comment" + (all.length === 1 ? "" : "s") + ", " + pages + " pages)</span>",
+        title: tx("Download the comments from every page of this site as one JSON file"),
         onclick: function () { exportComments({ scope: "site" }); },
-      }));
+      }, iconLabel(ICONS.download, tx("All pages ({count} comments, {pages} pages)", { count: all.length, pages: pages }))));
     }
   }
 
   // Copy text to the clipboard with graceful fallback + toast feedback.
   function copyText(text, okMsg) {
-    function ok() { toast(okMsg || "Copied to clipboard", { kind: "success" }); }
-    function fail() { window.prompt("Copy this:", text); }
+    function ok() { toast(okMsg || tx("Copied to clipboard"), { kind: "success" }); }
+    function fail() { window.prompt(tx("Copy this:"), text); }
     if (navigator.clipboard && navigator.clipboard.writeText)
       navigator.clipboard.writeText(text).then(ok, fail);
     else fail();
@@ -3864,17 +3987,16 @@
   function shareSummary(comments) {
     var visible = comments.slice(0, 50);
     var lines = visible.map(function (c, i) {
-      var who = c.author || "Anonymous";
-      var what = clipText(c.text, 280) || "(no text)";
+      var who = c.author || tx("Anonymous");
+      var what = clipText(c.text, 280) || tx("(no text)");
       return (i + 1) + ". [" + (TYPE_LABEL[c.type] || c.type) + "] " + who + ": " + what;
     }).join("\n");
     if (comments.length > visible.length)
-      lines += "\n… and " + (comments.length - visible.length) + " more comment" + (comments.length - visible.length === 1 ? "" : "s") + " in the JSON file.";
+      lines += "\n" + tx("… and {count} more comments in the JSON file.", { count: comments.length - visible.length });
     return {
-      subject: "Review comments — " + (CFG.project || PAGE),
-      body: "Review of " + location.href + "\n\n" + lines +
-        "\n\n(" + comments.length + " comment" + (comments.length === 1 ? "" : "s") +
-        ". The full JSON file keeps positions & replies — attach it.)",
+      subject: tx("Review comments — {name}", { name: CFG.project || PAGE }),
+      body: tx("Review of {url}", { url: location.href }) + "\n\n" + lines + "\n\n" +
+        tx("({count} comments. The full JSON file keeps positions & replies — attach it.)", { count: comments.length }),
     };
   }
 
@@ -3887,10 +4009,10 @@
   // resolve to a mail client. Walks the reviewer through the exact steps.
   function shareComments() {
     var comments = state.comments.slice();
-    if (!comments.length) { toast("No comments to share yet", { kind: "info" }); return; }
+    if (!comments.length) { toast(tx("No comments to share yet"), { kind: "info" }); return; }
     var dest = (state.share || "").trim();
     if (!dest) {
-      toast("No share destination set by the author — use Download instead", { kind: "info" });
+      toast(tx("No share destination set by the author — use Download instead"), { kind: "info" });
       return;
     }
     if (document.getElementById("__an_sharewrap")) return;
@@ -3906,57 +4028,50 @@
       ]);
     }
     function btn(label, icon, ghost, onclick) {
-      return el("button", { class: "an-sbtn" + (ghost ? " an-ghost2" : ""), html: icon + "<span>" + esc(label) + "</span>", onclick: onclick });
+      return el("button", { class: "an-sbtn" + (ghost ? " an-ghost2" : ""), onclick: onclick }, iconLabel(icon, label));
     }
 
-    var dlButton = btn("Download JSON", ICONS.download, false, function () { exportComments(); });
+    var dlButton = btn(tx("Download JSON"), ICONS.download, false, function () { exportComments(); });
 
     var step2;
     if (isEmail) {
-      step2 = step(2, el("span", {}, [
-        document.createTextNode("Email the comments to "),
-        el("b", { text: dest }),
-        document.createTextNode(". Open your mail app below (or copy the details), then "),
-        el("b", { text: "attach the file from step 1" }),
-        document.createTextNode("."),
-      ]), [
-        btn("Open email", ICONS.mail, false, function () {
+      step2 = step(2, el("span", {}, tNodes("Email the comments to {dest}. Open your mail app below (or copy the details), then {attach}.", {
+        dest: el("b", { text: dest }),
+        attach: el("b", { text: tx("attach the file from step 1") }),
+      })), [
+        btn(tx("Open email"), ICONS.mail, false, function () {
           window.location.href = "mailto:" + encodeURIComponent(dest) +
             "?subject=" + encodeURIComponent(sum.subject) +
             "&body=" + encodeURIComponent(sum.body);
         }),
-        btn("Copy address", ICONS.copy, true, function () { copyText(dest, "Email address copied"); }),
-        btn("Copy summary", ICONS.copy, true, function () { copyText(sum.subject + "\n\n" + sum.body, "Summary copied"); }),
+        btn(tx("Copy address"), ICONS.copy, true, function () { copyText(dest, tx("Email address copied")); }),
+        btn(tx("Copy summary"), ICONS.copy, true, function () { copyText(sum.subject + "\n\n" + sum.body, tx("Summary copied")); }),
       ]);
     } else {
       var channelUrl = safeHttpUrl(dest.replace(/\{(page|count|summary)\}/g, function (_, key) {
         return encodeURIComponent(key === "page" ? location.href : key === "count" ? String(comments.length) : sum.body);
       }));
-      step2 = step(2, el("span", {}, [
-        document.createTextNode("Post the comments to your channel. Open it below, paste the copied summary, and "),
-        el("b", { text: "attach the file from step 1" }),
-        document.createTextNode("."),
-      ]), [
-        channelUrl ? btn("Open channel", ICONS.share, false, function () { window.open(channelUrl, "_blank", "noopener"); }) : null,
-        channelUrl ? null : btn("Copy destination", ICONS.copy, true, function () { copyText(dest, "Destination copied"); }),
-        btn("Copy summary", ICONS.copy, true, function () { copyText(sum.subject + "\n\n" + sum.body, "Summary copied"); }),
+      step2 = step(2, el("span", {}, tNodes("Post the comments to your channel. Open it below, paste the copied summary, and {attach}.", {
+        attach: el("b", { text: tx("attach the file from step 1") }),
+      })), [
+        channelUrl ? btn(tx("Open channel"), ICONS.share, false, function () { window.open(channelUrl, "_blank", "noopener"); }) : null,
+        channelUrl ? null : btn(tx("Copy destination"), ICONS.copy, true, function () { copyText(dest, tx("Destination copied")); }),
+        btn(tx("Copy summary"), ICONS.copy, true, function () { copyText(sum.subject + "\n\n" + sum.body, tx("Summary copied")); }),
       ]);
     }
 
     var box = el("div", { id: "__an_sharebox" }, [
-      el("h3", { class: "an-st", text: "Share your review" }),
-      el("p", { class: "an-sd", text: "Comments live only in this browser. Send them in two steps — they’re not uploaded anywhere automatically." }),
+      el("h3", { class: "an-st", text: tx("Share your review") }),
+      el("p", { class: "an-sd", text: tx("Comments live only in this browser. Send them in two steps — they’re not uploaded anywhere automatically.") }),
       el("div", { class: "an-sdest" }, [
         el("span", { html: isEmail ? ICONS.mail : ICONS.share }).firstChild,
-        el("span", {}, [el("b", { text: isEmail ? "Email to: " : "Channel: " }), document.createTextNode(dest)]),
+        el("span", {}, [el("b", { text: isEmail ? tx("Email to: ") : tx("Channel: ") }), document.createTextNode(dest)]),
       ]),
-      step(1, el("span", {}, [
-        document.createTextNode("Download the comments file "),
-        el("b", { text: "(annotate-" + fileSlug + "-….json)" }),
-        document.createTextNode("."),
-      ]), [dlButton]),
+      step(1, el("span", {}, tNodes("Download the comments file {file}.", {
+        file: el("b", { text: "(annotate-" + fileSlug + "-….json)" }),
+      })), [dlButton]),
       step2,
-      el("button", { class: "an-sclose", text: "Done", onclick: closeShareDialog }),
+      el("button", { class: "an-sclose", text: tx("Done"), onclick: closeShareDialog }),
     ]);
 
     var wrap = el("div", { id: "__an_sharewrap" }, [box]);
