@@ -333,6 +333,8 @@ for (const [name, width, height, most, attributes] of [
 ]) test(`on ${name} the footer shows its buttons in full and leaves room for the comments`, async ({ page }) => {
   await page.setViewportSize({ width, height });
   await open(page, [pin('a', '#title')], { attributes, head: '<meta name="viewport" content="width=device-width,minimum-scale=1">' });
+  // Equally wide on every system. The default font of Linux is wider, and one more row is then right.
+  await page.addStyleTag({ content: '#__an_host { --an-font: Arial !important; }' });
   await page.evaluate(() => window.Annotate.open());
   await expect(page.locator('#__an_panel')).toHaveClass(/an-open/);
   const [box, buttons] = await page.locator('#__an_foot').evaluate(foot => [foot, foot.querySelectorAll('button')].map(n => n.nodeType
