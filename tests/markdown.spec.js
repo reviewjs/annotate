@@ -187,15 +187,16 @@ test('an element in a button or link says which one, and an icon in a small elem
 test('a shape names what is inside it', async ({ page }) => {
   await open(page);
   const inTeam = selector => `.card:nth-of-type(2) ${selector}`;
+  const price = await boxIn(page, '#intro b', '#intro', 2), month = await boxIn(page, '#intro i', '#intro', 2);
   const comments = [
     record('button', 'shape', { geom: await shape(page, '#plans', await boxIn(page, inTeam('.btn'), '#plans', 8)) }),
     // Half the width of the heading's box, but all of its words.
     record('heading', 'shape', { geom: await shape(page, '#plans', { ...(await boxIn(page, inTeam('h3'), '#plans', 4)), w: 90 }) }),
     record('cards', 'shape', { geom: await shape(page, 'main', await boxIn(page, '.grid', 'main', 10), 'circle') }),
-    record('price', 'shape', { geom: await shape(page, '#intro', await boxIn(page, '#intro b', '#intro', 2), 'circle') }),
+    record('price', 'shape', { geom: await shape(page, '#intro', price, 'circle') }),
     record('whole', 'shape', { geom: await shape(page, '#title', { ...(await boxIn(page, '#title', '#title', 5)) }) }),
     record('empty', 'shape', { geom: await shape(page, '#map', { x: 30, y: 20, w: 150, h: 100 }) }),
-    record('two', 'shape', { geom: await shape(page, '#intro', { ...(await boxIn(page, '#intro b', '#intro', 2)), w: 130 }) }),
+    record('two', 'shape', { geom: await shape(page, '#intro', { ...price, w: month.x + month.w - price.x }) }),
     record('underline', 'pen', { geom: await shape(page, '#intro', { ...(await boxIn(page, '#intro a', '#intro')), y: 23, h: 3 }, 'pen') }),
   ];
   const text = await markdown(page, comments);
